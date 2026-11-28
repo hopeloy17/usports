@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { getRequestUserId } from "../auth/requestUser";
-import { getUserProfile, updateUserProfile } from "../services/profileService";
+import { getUserProfile, getUserProfileSports, removeUserProfileSport, saveUserProfileSport, updateUserProfile } from "../services/profileService";
 
 // Like eventRoutes: routes only translate HTTP into service calls. The profile rules live
 // in the profile service, and the error handler in app.ts turns its errors into status codes.
@@ -15,6 +15,25 @@ router.get("/", async (request, response) => {
 // PUT /api/profile -> update name, bio, and/or classYear, returning the updated profile
 router.put("/", async (request, response) => {
   response.status(200).json(await updateUserProfile(await getRequestUserId(request), request.body));
+});
+
+// Returns all sports and proficiency levels on the signed-in user's profile
+router.get("/sports", async (request, response) => {
+  const userId = await getRequestUserId(request);
+  response.status(200).json(await getUserProfileSports(userId));
+});
+
+// Adds or updates a sport and proficiency level on the signed-in user's profile
+router.put("/sports", async (request, response) => {
+  const userId = await getRequestUserId(request);
+  response.status(200).json(await saveUserProfileSport(userId, request.body));
+});
+
+// Removes a sport from the signed-in user's profile
+router.delete("/sports/:sportId", async (request, response) => {
+  const userId = await getRequestUserId(request);
+  await removeUserProfileSport(userId, Number(request.params.sportId));
+  response.status(204).send();
 });
 
 export default router;

@@ -4,6 +4,7 @@ import authRoutes from "./routes/authRoutes";
 import eventRoutes from "./routes/eventRoutes";
 import profileRoutes from "./routes/profileRoutes";
 import pushTokenRoutes from "./routes/pushTokenRoutes";
+import { listAvailableSports } from "./services/profileService";
 
 export const app = express();
 
@@ -31,6 +32,11 @@ app.use("/api/auth", authRoutes);
 app.use("/api/events", eventRoutes);
 app.use("/api/profile", profileRoutes);
 app.use("/api/push-tokens", pushTokenRoutes);
+
+// Catalog of sports available for events and user profiles
+app.get("/api/sports", async (_request, response) => {
+  response.status(200).json(await listAvailableSports());
+});
 
 app.use((_request, response) => {
   response.status(404).json({ error: "Route not found" });
