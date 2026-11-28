@@ -471,3 +471,70 @@ export async function ensureUserRow(row: NewUserRow): Promise<void> {
     throw new Error(`ensureUserRow failed for user ${row.id}: ${error.message}`);
   }
 }
+export interface UserSportRow {
+  user_id: string;
+  sport_id: number;
+  skill_level: string;
+  is_looking_for_players: boolean;
+  created_at: string;
+  sports?: {
+    id: number;
+    name: string;
+    category: string | null;
+  } | null;
+}
+
+export async function getSportsList() {
+  const { data, error } = await supabase
+    .from("sports")
+    .select("id, name, category, typical_team_size")
+    .order("name", { ascending: true });
+
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function getUserSportsRows(userId: string): Promise<UserSportRow[]> {
+  const { data, error } = await supabase
+    .from("user_sports")
+    .select("user_id, sport_id, skill_level, is_looking_for_players, created_at, sports(id, name, category)")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: true });
+
+  if (error) throw error;
+  return (data ?? []) as unknown as UserSportRow[];
+}
+
+export async function upsertUserSportRow(
+  userId: string,
+  sportId: number,
+  skillLevel: string,
+  isLookingForPlayers: boolean
+) {
+  const { data, error } = await supabase
+    .from("user_sports")
+    .upsert(
+      {
+        user_id: userId,
+        sport_id: sportId,
+        skill_level: skillLevel,
+        is_looking_for_players: isLookingForPlayers,
+      },
+      { onConflict: "user_id,sport_id" }
+    )
+    .select("user_id, sport_id, skill_level, is_looking_for_players, created_at, sports(id, name, category)")
+    .single();
+
+  if (error) throw error;
+  return data as unknown as UserSportRow;
+}
+
+export async function deleteUserSportRow(userId: string, sportId: number) {
+  const { error } = await supabase
+    .from("user_sports")
+    .delete()
+    .eq("user_id", userId)
+    .eq("sport_id", sportId);
+
+  if (error) throw error;
+}
