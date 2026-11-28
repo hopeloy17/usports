@@ -471,10 +471,18 @@ export async function ensureUserRow(row: NewUserRow): Promise<void> {
     throw new Error(`ensureUserRow failed for user ${row.id}: ${error.message}`);
   }
 }
+
+export interface SportCatalogRow {
+  id: number;
+  name: string;
+  category: string | null;
+  typical_team_size: number | null;
+}
+
 export interface UserSportRow {
   user_id: string;
   sport_id: number;
-  skill_level: string;
+  skill_level: "beginner" | "intermediate" | "advanced";
   is_looking_for_players: boolean;
   created_at: string;
   sports?: {
@@ -484,16 +492,25 @@ export interface UserSportRow {
   } | null;
 }
 
-export async function getSportsList() {
+/**
+ * Fetches all available sports from the sports lookup table ordered alphabetically.
+ */
+export async function getSportsList(): Promise<SportCatalogRow[]> {
   const { data, error } = await supabase
     .from("sports")
     .select("id, name, category, typical_team_size")
     .order("name", { ascending: true });
 
-  if (error) throw error;
-  return data ?? [];
+  if (error) {
+    throw new Error(`getSportsList error: ${error.message}`);
+  }
+
+  return (data ?? []) as SportCatalogRow[];
 }
 
+/**
+ * Retrieves all sport rows associated with a user's profile, joined with sport metadata.
+ */
 export async function getUserSportsRows(userId: string): Promise<UserSportRow[]> {
   const { data, error } = await supabase
     .from("user_sports")
@@ -501,16 +518,22 @@ export async function getUserSportsRows(userId: string): Promise<UserSportRow[]>
     .eq("user_id", userId)
     .order("created_at", { ascending: true });
 
-  if (error) throw error;
+  if (error) {
+    throw new Error(`getUserSportsRows error for user ${userId}: ${error.message}`);
+  }
+
   return (data ?? []) as unknown as UserSportRow[];
 }
 
+/**
+ * Inserts or updates a user's sport proficiency and player-search status using the composite primary key.
+ */
 export async function upsertUserSportRow(
   userId: string,
   sportId: number,
-  skillLevel: string,
-  isLookingForPlayers: boolean
-) {
+  skillLevel: "beginner" | "intermediate" | "advanced",
+  isLookingForPlayers: boolean,
+): Promise<UserSportRow> {
   const { data, error } = await supabase
     .from("user_sports")
     .upsert(
@@ -520,21 +543,33 @@ export async function upsertUserSportRow(
         skill_level: skillLevel,
         is_looking_for_players: isLookingForPlayers,
       },
-      { onConflict: "user_id,sport_id" }
+      { onConflict: "user_id,sport_id" },
     )
     .select("user_id, sport_id, skill_level, is_looking_for_players, created_at, sports(id, name, category)")
     .single();
 
-  if (error) throw error;
+  if (error) {
+    throw new Error(`upsertUserSportRow error for user ${userId}: ${error.message}`);
+  }
+
   return data as unknown as UserSportRow;
 }
 
-export async function deleteUserSportRow(userId: string, sportId: number) {
-  const { error } = await supabase
+/**
+ * Removes a sport entry from a user's profile and returns whether a matching row existed.
+ */
+export async function deleteUserSportRow(userId: string, sportId: number): Promise<boolean> {
+  const { data, error } = await supabase
     .from("user_sports")
     .delete()
     .eq("user_id", userId)
-    .eq("sport_id", sportId);
+    .eq("sport_id", sportId)
+    .select("sport_id")
+    .maybeSingle();
 
-  if (error) throw error;
+  if (error) {
+    throw new Error(`deleteUserSportRow error for user ${userId}: ${error.message}`);
+  }
+
+  return data !== null;
 }
