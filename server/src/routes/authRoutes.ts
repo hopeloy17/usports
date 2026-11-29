@@ -1,7 +1,9 @@
 import { Router } from "express";
 import {
   confirmSignUp,
+  requestPasswordReset,
   resendConfirmation,
+  resetPassword,
   signInStudent,
   signUpStudent,
 } from "../services/authService";
@@ -37,6 +39,18 @@ router.post("/confirmations", async (request, response) => {
 // Body: { email }. Replies 200 { message }.
 router.post("/confirmation-emails", async (request, response) => {
   response.status(200).json(await resendConfirmation(request.body));
+});
+
+// POST /api/auth/password-reset-emails -> "Forgot password?": email a 6-digit reset code.
+// Body: { email }. Replies 200 { message }, the same whether or not the email has an account.
+router.post("/password-reset-emails", async (request, response) => {
+  response.status(200).json(await requestPasswordReset(request.body));
+});
+
+// POST /api/auth/password-resets -> check the reset code, save the new password, and sign in.
+// Body: { email, code, newPassword }. Replies 200 { userId, accessToken }.
+router.post("/password-resets", async (request, response) => {
+  response.status(200).json(await resetPassword(request.body));
 });
 
 export default router;
