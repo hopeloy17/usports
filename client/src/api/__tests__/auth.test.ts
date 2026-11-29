@@ -5,13 +5,26 @@
 // verified email, etc.), so the app's job is to send what the student typed and pass the
 // server's exact error message back to the screen, where the student can read it.
 import { API_BASE_URL } from "../events";
-import { NETWORK_ERROR, confirmSignUp, resendCode, signIn, signUp } from "../auth";
+import {
+  NETWORK_ERROR,
+  confirmSignUp,
+  requestPasswordReset,
+  resendCode,
+  resetPassword,
+  signIn,
+  signUp,
+} from "../auth";
 import { ApiError } from "../errors";
 
 // The 6-digit code from the confirmation email, and the server's messages about it
 const CODE = "123456";
 const BAD_CODE = "That code is wrong or has expired. Check your newest email, or tap Resend code";
 const CODE_SENT = "We sent a new code to your calvin.edu inbox";
+// The forgot-password messages
+const RESET_SENT = "If an account uses that email, we sent it a 6-digit code";
+const MISSING_RULES = "Password needs a capital letter and a number";
+// A new password for a reset (meets every rule)
+const NEW_PASSWORD = "Brand-new-pass5";
 
 // A valid student, reused across tests
 const FIRST_NAME = "Jordan";
@@ -186,6 +199,66 @@ describe("auth API client", () => {
       mockServerReply(429, { error: TOO_MANY });
 
       await expect(resendCode(EMAIL)).rejects.toThrow(TOO_MANY);
+    });
+  });
+
+  // =========================================================================
+  // requestPasswordReset -> POST /api/auth/password-reset-emails ("Forgot password?")
+  // =========================================================================
+  describe("requestPasswordReset", () => {
+    it("posts the email as JSON to /api/auth/password-reset-emails and returns the server's message", async () => {
+      mockServerReply(200, { message: RESET_SENT });
+
+      await expect(requestPasswordReset(EMAIL)).resolves.toBe(RESET_SENT);
+      expect(globalThis.fetch).toHaveBeenCalledWith(`${API_BASE_URL}/api/auth/password-reset-emails`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: EMAIL }),
+      });
+    });
+
+    it("throws the server's message when asked again too soon", async () => {
+      mockServerReply(429, { error: TOO_MANY });
+
+      await expect(requestPasswordReset(EMAIL)).rejects.toThrow(TOO_MANY);
+    });
+  });
+
+  // =========================================================================
+  // resetPassword -> POST /api/auth/password-resets
+  // =========================================================================
+  describe("resetPassword", () => {
+    it("posts the email, code and new password as JSON to /api/auth/password-resets", async () => {
+      mockServerReply(200, { userId: USER_ID, accessToken: "token" });
+
+      await resetPassword(EMAIL, CODE, NEW_PASSWORD);
+
+      expect(globalThis.fetch).toHaveBeenCalledWith(`${API_BASE_URL}/api/auth/password-resets`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: EMAIL, code: CODE, newPassword: NEW_PASSWORD }),
+      });
+    });
+
+    it("returns the user id and access token, since a successful reset also signs the student in", async () => {
+      mockServerReply(200, { userId: USER_ID, accessToken: "token" });
+
+      await expect(resetPassword(EMAIL, CODE, NEW_PASSWORD)).resolves.toEqual({
+        userId: USER_ID,
+        accessToken: "token",
+      });
+    });
+
+    it("throws the server's message for a wrong or expired code", async () => {
+      mockServerReply(400, { error: BAD_CODE });
+
+      await expect(resetPassword(EMAIL, "000000", NEW_PASSWORD)).rejects.toThrow(BAD_CODE);
+    });
+
+    it("throws the server's message naming the password rules that are missing", async () => {
+      mockServerReply(400, { error: MISSING_RULES });
+
+      await expect(resetPassword(EMAIL, CODE, "abcdefgh")).rejects.toThrow(MISSING_RULES);
     });
   });
 
