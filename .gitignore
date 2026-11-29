@@ -5,6 +5,7 @@ dist/
 .expo/
 .DS_Store
 CLAUDE.md
+/instructions.md
 
 # npm workspaces: only the root package-lock.json is authoritative
 /*/package-lock.json

@@ -10,19 +10,46 @@ import {
 import GameCard from "../../components/GameCard";
 import { colors, commonStyles } from "../../styles/common";
 
+// Capitalizes a database lowercase skill tier ("intermediate") for display ("Intermediate")
+function formatSkillLabel(skillLevel: string): string {
+  return skillLevel.charAt(0).toUpperCase() + skillLevel.slice(1);
+}
+
+// Main profile tab: displays student identity, saved sports & skill levels, joined games, and sign-out
 export default function ProfileScreen() {
-  const { profile, updateProfile, error: profileError, signOut } = useProfile();
+  const {
+    profile,
+    availableSports,
+    userSports,
+    updateProfile,
+    saveUserSport,
+    removeUserSport,
+    error: profileError,
+    signOut,
+  } = useProfile();
   const { events } = useEvents();
 
+  // Local form state for editing the student's display name and overall skill tier
   const [isEditing, setIsEditing] = useState(false);
   const [draftName, setDraftName] = useState(profile.displayName);
   const [draftSkill, setDraftSkill] = useState<SkillLevel>(profile.skillLevel);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
+  // State for adding or updating a sport in the "My Sports" card
+  // Controls whether the "+ Add Sport" / "Edit" sport form is expanded
+  const [isSportPickerOpen, setIsSportPickerOpen] = useState(false);
+  const [selectedSportId, setSelectedSportId] = useState<number | null>(null);
+  const [selectedSportSkill, setSelectedSportSkill] = useState<SkillLevel>("Intermediate");
+  const [lookingForPlayers, setLookingForPlayers] = useState(false);
+  const [sportError, setSportError] = useState<string | null>(null);
+  const [isSavingSport, setIsSavingSport] = useState(false);
+
+  // Filter campus events down to games this student has joined, and derive their avatar initial
   const myGames = events.filter((e) => e.isJoinedByMe);
   const initials = profile.displayName.trim().charAt(0).toUpperCase() || "?";
 
+  // Opens the inline identity editor populated with the student's current name and skill tier
   const startEditing = () => {
     setDraftName(profile.displayName);
     setDraftSkill(profile.skillLevel);
@@ -30,6 +57,7 @@ export default function ProfileScreen() {
     setIsEditing(true);
   };
 
+  // Saves the updated profile information
   const saveProfile = async () => {
     const name = draftName.trim();
     if (!name) {
@@ -51,12 +79,80 @@ export default function ProfileScreen() {
     }
   };
 
+  // Saves the selected sport and skill tier to user_sports via the profile context
+  const handleSaveSport = async () => {
+    const targetSportId = selectedSportId ?? availableSports[0]?.id;
+    if (!targetSportId) {
+      setSportError("Select a sport first");
+      return;
+    }
+
+    setIsSavingSport(true);
+    setSportError(null);
+    try {
+      await saveUserSport(targetSportId, selectedSportSkill, lookingForPlayers);
+      setIsSportPickerOpen(false);
+    } catch (err) {
+      setSportError(
+        err instanceof Error ? err.message : "Failed to save sport",
+      );
+    } finally {
+      setIsSavingSport(false);
+    }
+  };
+
+  // Opens the sport picker defaulted to the first sport not yet saved on the profile
+  const handleOpenAddSport = () => {
+    const firstUnsaved = availableSports.find(
+      (sport) => !userSports.some((saved) => saved.sportId === sport.id),
+    );
+    setSportError(null);
+    setSelectedSportId(firstUnsaved?.id ?? availableSports[0]?.id ?? null);
+    setSelectedSportSkill("Intermediate");
+    setLookingForPlayers(false);
+    setIsSportPickerOpen(true);
+  };
+
+  // Closes the sport picker
+  const handleCloseSportPicker = () => {
+    setIsSportPickerOpen(false);
+    setSportError(null);
+  };
+
+  // Populates the sport editor below with an already-saved sport so the student can update its skill tier
+  const handleSelectSavedSportForEdit = (item: {
+    sportId: number;
+    skillLevel: string;
+    isLookingForPlayers: boolean;
+  }) => {
+    setSportError(null);
+    setSelectedSportId(item.sportId);
+    setSelectedSportSkill(formatSkillLabel(item.skillLevel) as SkillLevel);
+    setLookingForPlayers(item.isLookingForPlayers);
+    setIsSportPickerOpen(true);
+  };
+
+  // Removes a saved sport from the student's profile
+  const handleRemoveSport = async (sportId: number) => {
+    setSportError(null);
+    try {
+      await removeUserSport(sportId);
+    } catch (err) {
+      setSportError(
+        err instanceof Error ? err.message : "Failed to remove sport",
+      );
+    }
+  };
+
   // Forgets this student on this device, then goes to the sign-in screen
   // (replace, not push, so the back button can't return to the signed-out profile)
   const handleSignOut = () => {
     signOut();
     router.replace("/sign-in");
   };
+
+  // Default to the first sport in the catalog if the user hasn't tapped a chip yet
+  const activeSportId = selectedSportId ?? availableSports[0]?.id ?? null;
 
   return (
     <ScrollView style={commonStyles.container} contentContainerStyle={styles.content}>
@@ -102,30 +198,6 @@ export default function ProfileScreen() {
               autoCapitalize="words"
             />
 
-            <Text style={styles.label}>Skill Level</Text>
-            <View style={styles.skillRow}>
-              {SKILL_LEVELS.map((level) => (
-                <Pressable
-                  key={level}
-                  testID={`skill-option-${level}`}
-                  style={[
-                    styles.skillOption,
-                    draftSkill === level && styles.skillOptionSelected,
-                  ]}
-                  onPress={() => setDraftSkill(level)}
-                >
-                  <Text
-                    style={[
-                      styles.skillOptionText,
-                      draftSkill === level && styles.skillOptionTextSelected,
-                    ]}
-                  >
-                    {level}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
             <View style={styles.buttonRow}>
               <Pressable
                 style={[commonStyles.button, styles.button, styles.secondaryButton]}
@@ -154,10 +226,6 @@ export default function ProfileScreen() {
           </View>
         ) : (
           <>
-            <View style={styles.skillInfoRow}>
-              <Text style={styles.label}>Skill Level</Text>
-              <Text style={commonStyles.skillBadge}>{profile.skillLevel}</Text>
-            </View>
             <Pressable
               testID="edit-profile-button"
               style={[commonStyles.button, styles.button, styles.secondaryButton]}
@@ -166,6 +234,170 @@ export default function ProfileScreen() {
               <Text style={styles.secondaryButtonText}>Edit Profile</Text>
             </Pressable>
           </>
+        )}
+      </View>
+      
+      {/* My Sports card: displays persisted user_sports rows and lets the student add or update one */}
+      <View style={[commonStyles.card, styles.card]}>
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.cardHeading}>My Sports</Text>
+          {availableSports.length > 0 && !isSportPickerOpen && (
+            <Pressable
+              testID="open-add-sport-button"
+              style={styles.addSportTrigger}
+              onPress={handleOpenAddSport}
+            >
+              <Text style={styles.addSportTriggerText}>+ Add Sport</Text>
+            </Pressable>
+          )}
+        </View>
+
+        {sportError && (
+          <View style={styles.errorContainer}>
+            <Text testID="profile-sport-error" style={styles.errorText}>
+              {sportError}
+            </Text>
+          </View>
+        )}
+
+        {/* List of sports currently saved on the student's profile */}
+        {userSports.length === 0 ? (
+          <Text style={styles.emptyText}>
+            {"No sports added yet. Pick a sport below to set your skill level."}
+          </Text>
+        ) : (
+          <View style={styles.savedSportsList}>
+            {userSports.map((item) => (
+              <View
+                key={item.sportId}
+                testID={`user-sport-row-${item.sportId}`}
+                style={styles.savedSportRow}
+              >
+                <View style={styles.savedSportInfo}>
+                  <Text style={styles.savedSportName}>{item.sportName}</Text>
+                  <Text style={styles.savedSportMeta}>
+                    {formatSkillLabel(item.skillLevel)}
+                    {/* TODO: Re-enable/delete once the team decides if is_looking_for_players triggers game notifications */}
+                    {/* {item.isLookingForPlayers ? " • Open to play" : ""} */}
+                  </Text>
+                </View>
+
+                {/* Action buttons to edit the saved sport's skill level or remove it */}
+                <View style={styles.savedSportActions}>
+                  <Pressable
+                    testID={`edit-sport-${item.sportId}`}
+                    onPress={() => handleSelectSavedSportForEdit(item)}
+                    style={styles.editSportButton}
+                  >
+                    <Text style={styles.editSportText}>Edit</Text>
+                  </Pressable>
+                  <Pressable
+                    testID={`remove-sport-${item.sportId}`}
+                    onPress={() => handleRemoveSport(item.sportId)}
+                    style={styles.removeSportButton}
+                  >
+                    <Text style={styles.removeSportText}>Remove</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {/* Collapsible picker to add a new sport or update an existing sport's skill tier */}
+        {isSportPickerOpen && availableSports.length > 0 && (
+          <View style={styles.sportPickerForm}>
+            {/* Selectable chips for every sport in the database catalog */}
+            <Text style={styles.label}>Select Sport</Text>
+            <View style={styles.sportChipsWrap}>
+              {availableSports.map((sport) => (
+                <Pressable
+                  key={sport.id}
+                  testID={`catalog-sport-${sport.id}`}
+                  style={[
+                    styles.sportChip,
+                    activeSportId === sport.id && styles.sportChipSelected,
+                  ]}
+                  onPress={() => setSelectedSportId(sport.id)}
+                >
+                  <Text
+                    style={[
+                      styles.sportChipText,
+                      activeSportId === sport.id && styles.sportChipTextSelected,
+                    ]}
+                  >
+                    {sport.name}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            {/* Skill tier selector for the chosen sport (Beginner / Intermediate / Advanced) */}
+            <Text style={styles.label}>Skill Level for Sport</Text>
+            <View style={styles.skillRow}>
+              {SKILL_LEVELS.map((level) => (
+                <Pressable
+                  key={level}
+                  testID={`sport-skill-option-${level}`}
+                  style={[
+                    styles.skillOption,
+                    selectedSportSkill === level && styles.skillOptionSelected,
+                  ]}
+                  onPress={() => setSelectedSportSkill(level)}
+                >
+                  <Text
+                    style={[
+                      styles.skillOptionText,
+                      selectedSportSkill === level && styles.skillOptionTextSelected,
+                    ]}
+                  >
+                    {level}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            {/* TODO: Re-enable/delete once the team decides if is_looking_for_players triggers game notifications
+            <Pressable
+              testID="looking-for-players-toggle"
+              style={styles.lookingToggleRow}
+              onPress={() => setLookingForPlayers((prev) => !prev)}
+            >
+              <Text style={styles.label}>
+                {lookingForPlayers ? "☑ Looking for players" : "☐ Looking for players"}
+              </Text>
+            </Pressable>
+            */}
+
+            {/* Cancel and Save/Update buttons for the sport picker */}
+            <View style={styles.buttonRow}>
+              <Pressable
+                testID="cancel-sport-button"
+                style={[commonStyles.button, styles.button, styles.secondaryButton]}
+                onPress={handleCloseSportPicker}
+              >
+                <Text style={styles.secondaryButtonText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                testID="save-sport-button"
+                style={[
+                  commonStyles.button,
+                  styles.button,
+                  isSavingSport && styles.disabled,
+                ]}
+                onPress={handleSaveSport}
+                disabled={isSavingSport}
+              >
+                <Text style={commonStyles.buttonText}>
+                  {isSavingSport
+                    ? "Saving..."
+                    : userSports.some((s) => s.sportId === activeSportId)
+                      ? "Update Sport"
+                      : "Save Sport"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
         )}
       </View>
 
@@ -209,6 +441,21 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   content: { paddingBottom: 40, gap: 16 },
   card: { marginHorizontal: 16, gap: 12 },
+  // Header row aligning "My Sports & Skill Levels" with the "+ Add Sport" button
+  sectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  // Heading style for cards with internal titles (such as My Sports & Skill Levels)
+  cardHeading: { fontSize: 17, fontWeight: "700", color: colors.textPrimary }, 
+  addSportTrigger: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    backgroundColor: colors.primary,
+  },
+  addSportTriggerText: { color: "white", fontSize: 13, fontWeight: "700" },
   identityRow: { flexDirection: "row", alignItems: "center", gap: 16 },
   avatar: {
     width: 64,
@@ -250,6 +497,41 @@ const styles = StyleSheet.create({
   skillOptionSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   skillOptionText: { fontSize: 13, color: colors.textSecondary },
   skillOptionTextSelected: { color: "white", fontWeight: "600" },
+  // Rows displaying each sport already persisted in user_sports
+  savedSportsList: { gap: 8 },
+  savedSportRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.inputBorder,
+  },
+  savedSportInfo: { flex: 1 },
+  savedSportName: { fontSize: 15, fontWeight: "600", color: colors.textPrimary },
+  savedSportMeta: { fontSize: 13, color: colors.textMuted, marginTop: 2 },
+  // Horizontal container for Edit and Remove actions on a saved sport row
+  savedSportActions: { flexDirection: "row", alignItems: "center", gap: 4 },
+  editSportButton: { paddingVertical: 4, paddingHorizontal: 8 },
+  editSportText: { fontSize: 13, fontWeight: "600", color: colors.primary },
+  removeSportButton: { paddingVertical: 4, paddingHorizontal: 8 },
+  removeSportText: { fontSize: 13, fontWeight: "600", color: colors.errorText },
+  // Interactive sport chips and toggles for adding or updating a profile sport
+  sportPickerForm: { gap: 8, marginTop: 4 },
+  sportChipsWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 4 },
+  sportChip: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.inputBorder,
+  },
+  sportChipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  sportChipText: { fontSize: 13, color: colors.textSecondary },
+  sportChipTextSelected: { color: "white", fontWeight: "600" },
+  lookingToggleRow: { paddingVertical: 4 },
   buttonRow: { flexDirection: "row", gap: 8 },
   button: { flex: 1 },
   secondaryButton: {

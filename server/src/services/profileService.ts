@@ -1,5 +1,5 @@
 // Zuriel's Supabase data functions for the users table
-import { getProfile, updateProfile } from "../db";
+import { getProfile, updateProfile, deleteUserSportRow, getSportsList, getUserSportsRows, SportCatalogRow, upsertUserSportRow, UserSportRow } from "../db";
 import { NotFoundError, ValidationError } from "./errors";
 
 // The profile as the API sends it: camelCase, and only the fields a client should see
@@ -164,5 +164,140 @@ function toProfile(row: Record<string, any>): Profile {
     classYear: row.class_year,
     bio: row.bio,
     profilePhotoUrl: row.profile_photo_url,
+  };
+}
+
+// Valid skill levels stored in the user_sports.skill_level Postgres enum
+const ALLOWED_SKILL_LEVELS = ["beginner", "intermediate", "advanced"] as const;
+type DatabaseSkillLevel = (typeof ALLOWED_SKILL_LEVELS)[number];
+
+// A user's sport entry as the API sends it: camelCase with joined sport details
+export type UserSportProfile = {
+  sportId: number;
+  sportName: string;
+  category: string | null;
+  skillLevel: DatabaseSkillLevel;
+  isLookingForPlayers: boolean;
+};
+
+/**
+ * Returns all sports available in the system catalog.
+ */
+export async function listAvailableSports(): Promise<SportCatalogRow[]> {
+  return getSportsList();
+}
+
+/**
+ * Returns all sports and skill levels configured on a user's profile.
+ * @param userId - The user's id (a UUID); typed unknown because it comes straight from the request
+ * @throws ValidationError if the id is missing or not a UUID
+ * @throws NotFoundError if no user has that id
+ */
+export async function getUserProfileSports(userId: unknown): Promise<UserSportProfile[]> {
+  const id = readUserId(userId);
+  await findUserRow(id);
+
+  const rows = await getUserSportsRows(id);
+  return rows.map(toUserSportProfile);
+}
+
+/**
+ * Validates and saves (adds or updates) a sport proficiency entry on a user's profile.
+ * @param userId - The user's id (a UUID)
+ * @param input - The request body containing sportId, skillLevel, and optional isLookingForPlayers
+ * @throws ValidationError if the userId or request body fields are invalid
+ * @throws NotFoundError if no user has that id
+ */
+export async function saveUserProfileSport(
+  userId: unknown,
+  input: unknown,
+): Promise<UserSportProfile> {
+  const id = readUserId(userId);
+  // Validate everything before touching the database, so a bad request writes nothing
+  const validated = parseUserSportInput(input);
+
+  // Check the user exists first so a missing user gets a clear 404
+  await findUserRow(id);
+
+  const savedRow = await upsertUserSportRow(
+    id,
+    validated.sportId,
+    validated.skillLevel,
+    validated.isLookingForPlayers,
+  );
+  return toUserSportProfile(savedRow);
+}
+
+/**
+ * Removes a sport entry from a user's profile.
+ * @param userId - The user's id (a UUID)
+ * @param sportId - The sport's numeric id
+ * @throws ValidationError if userId or sportId is invalid
+ * @throws NotFoundError if the user or sport entry does not exist
+ */
+export async function removeUserProfileSport(
+  userId: unknown,
+  sportId: unknown,
+): Promise<void> {
+  const id = readUserId(userId);
+
+  if (typeof sportId !== "number" || !Number.isInteger(sportId) || sportId <= 0) {
+    throw new ValidationError("Invalid sport id");
+  }
+
+  await findUserRow(id);
+
+  const deleted = await deleteUserSportRow(id, sportId);
+  if (!deleted) {
+    throw new NotFoundError("Sport not found on profile");
+  }
+}
+
+// Validates the request body for adding/updating a profile sport
+function parseUserSportInput(input: unknown): {
+  sportId: number;
+  skillLevel: DatabaseSkillLevel;
+  isLookingForPlayers: boolean;
+} {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new ValidationError("Invalid sport data");
+  }
+
+  const body = input as Record<string, unknown>;
+
+  if (typeof body.sportId !== "number" || !Number.isInteger(body.sportId) || body.sportId <= 0) {
+    throw new ValidationError("Invalid sport id");
+  }
+
+  const normalizedSkill = typeof body.skillLevel === "string"
+    ? body.skillLevel.trim().toLowerCase()
+    : "";
+
+  if (!ALLOWED_SKILL_LEVELS.includes(normalizedSkill as DatabaseSkillLevel)) {
+    throw new ValidationError("Invalid skill level");
+  }
+
+  if (
+    body.isLookingForPlayers !== undefined &&
+    typeof body.isLookingForPlayers !== "boolean"
+  ) {
+    throw new ValidationError("Invalid looking for players flag");
+  }
+
+  return {
+    sportId: body.sportId,
+    skillLevel: normalizedSkill as DatabaseSkillLevel,
+    isLookingForPlayers: body.isLookingForPlayers ?? false,
+  };
+}
+
+// Converts a user_sports row (snake_case) into the public camelCase sport profile
+function toUserSportProfile(row: UserSportRow): UserSportProfile {
+  return {
+    sportId: row.sport_id,
+    sportName: row.sports?.name ?? "Unknown Sport",
+    category: row.sports?.category ?? null,
+    skillLevel: row.skill_level,
+    isLookingForPlayers: row.is_looking_for_players,
   };
 }

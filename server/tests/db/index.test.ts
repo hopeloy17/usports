@@ -9,6 +9,12 @@ import {
   insertEventRow,
   updateEventRow,
   updateEventStatus,
+  deleteUserSportRow,
+  getProfile,
+  updateProfile,
+  getSportsList,
+  getUserSportsRows,
+  upsertUserSportRow,
 } from "../../src/db";
 import { supabase } from "../../src/db/client";
 
@@ -33,7 +39,9 @@ function createQueryBuilder(
     lt: jest.fn(),
     limit: jest.fn(),
     match: jest.fn(),
+    order: jest.fn(),
     update: jest.fn(),
+    upsert: jest.fn(),
     maybeSingle: jest.fn(),
     single: jest.fn(),
     then: jest.fn((resolve) => resolve(result)),
@@ -47,7 +55,9 @@ function createQueryBuilder(
   query.lt.mockReturnValue(query);
   query.limit.mockReturnValue(query);
   query.match.mockReturnValue(query);
+  query.order.mockReturnValue(query);
   query.update.mockReturnValue(query);
+  query.upsert.mockReturnValue(query);
   query.maybeSingle.mockReturnValue(result);
   query.single.mockReturnValue(insertResult);
 
@@ -354,5 +364,92 @@ describe("ensureUserRow", () => {
     await expect(ensureUserRow(NEW_ROW)).rejects.toThrow(
       "ensureUserRow failed for user user-1: duplicate key value violates unique constraint",
     );
+  });
+});
+
+describe("user_sports database helpers", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("lists available sports ordered by name", async () => {
+    const sports = [{ id: 1, name: "Basketball", category: "Court", typical_team_size: 10 }];
+    const query = createQueryBuilder({ data: sports, error: null });
+    mockedSupabase.from.mockReturnValue(query as never);
+
+    await expect(getSportsList()).resolves.toEqual(sports);
+    expect(mockedSupabase.from).toHaveBeenCalledWith("sports");
+    expect(query.order).toHaveBeenCalledWith("name", { ascending: true });
+  });
+
+  it("surfaces Supabase errors when listing sports", async () => {
+    const query = createQueryBuilder({ data: null, error: new Error("database unavailable") });
+    mockedSupabase.from.mockReturnValue(query as never);
+
+    await expect(getSportsList()).rejects.toThrow("getSportsList error: database unavailable");
+  });
+
+  it("fetches a user's profile sports joined with sport metadata", async () => {
+    const rows = [
+      {
+        user_id: "user-1",
+        sport_id: 1,
+        skill_level: "intermediate",
+        is_looking_for_players: true,
+        created_at: "2026-11-28T00:00:00.000Z",
+        sports: { id: 1, name: "Basketball", category: "Court" },
+      },
+    ];
+    const query = createQueryBuilder({ data: rows, error: null });
+    mockedSupabase.from.mockReturnValue(query as never);
+
+    await expect(getUserSportsRows("user-1")).resolves.toEqual(rows);
+    expect(mockedSupabase.from).toHaveBeenCalledWith("user_sports");
+    expect(query.eq).toHaveBeenCalledWith("user_id", "user-1");
+    expect(query.order).toHaveBeenCalledWith("created_at", { ascending: true });
+  });
+
+  it("upserts a user sport row on the composite primary key", async () => {
+    const savedRow = {
+      user_id: "user-1",
+      sport_id: 1,
+      skill_level: "advanced",
+      is_looking_for_players: false,
+      created_at: "2026-11-28T00:00:00.000Z",
+      sports: { id: 1, name: "Basketball", category: "Court" },
+    };
+    const query = createQueryBuilder(
+      { data: null, error: null },
+      { data: savedRow, error: null },
+    );
+    mockedSupabase.from.mockReturnValue(query as never);
+
+    await expect(upsertUserSportRow("user-1", 1, "advanced", false)).resolves.toEqual(savedRow);
+    expect(query.upsert).toHaveBeenCalledWith(
+      {
+        user_id: "user-1",
+        sport_id: 1,
+        skill_level: "advanced",
+        is_looking_for_players: false,
+      },
+      { onConflict: "user_id,sport_id" },
+    );
+  });
+
+  it("deletes a user sport row and returns whether it existed", async () => {
+    const query = createQueryBuilder({ data: { sport_id: 1 }, error: null });
+    mockedSupabase.from.mockReturnValue(query as never);
+
+    await expect(deleteUserSportRow("user-1", 1)).resolves.toBe(true);
+    expect(query.delete).toHaveBeenCalled();
+    expect(query.eq).toHaveBeenCalledWith("user_id", "user-1");
+    expect(query.eq).toHaveBeenCalledWith("sport_id", 1);
+  });
+
+  it("returns false when deleting a sport row that does not exist", async () => {
+    const query = createQueryBuilder({ data: null, error: null });
+    mockedSupabase.from.mockReturnValue(query as never);
+
+    await expect(deleteUserSportRow("user-1", 99)).resolves.toBe(false);
   });
 });
