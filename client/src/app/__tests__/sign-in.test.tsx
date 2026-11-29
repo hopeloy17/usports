@@ -68,6 +68,10 @@ const NEW_PASSWORD = "Brand-new-pass5";
 const PASSWORD_HINT =
   "Use at least 8 characters with a capital letter, a lowercase letter, and a number.";
 
+// Added after every "we sent you an email" message: Calvin's email can take a minute to
+// deliver, and an early Resend would cancel the code that's still on its way
+const SLOW_EMAIL_HINT = "It can take a minute or two to arrive. Check your Junk folder too.";
+
 // The screen's own message when an unconfirmed student tries to sign in
 const NEEDS_CODE =
   "Your account isn't confirmed yet. Type the code from your email below, or tap Resend code.";
@@ -553,6 +557,17 @@ describe("SignInScreen: creating an account", () => {
     expect(notice.props.accessibilityRole).toBe("alert");
   });
 
+  it("after signing up, says the email can take a minute and may land in Junk", async () => {
+    mockedSignUp.mockResolvedValue(CHECK_INBOX);
+    const { toggleMode, typeCredentials, pressSubmit, findByTestId } = await renderScreen();
+
+    await toggleMode();
+    await typeCredentials(EMAIL, PASSWORD);
+    await pressSubmit();
+
+    expect(await findByTestId("auth-notice")).toHaveTextContent(SLOW_EMAIL_HINT, { exact: false });
+  });
+
   it("after signing up, asks for the code from the email and says where it was sent", async () => {
     mockedSignUp.mockResolvedValue(CHECK_INBOX);
     const { toggleMode, typeCredentials, pressSubmit, findByTestId, getByLabelText, getByTestId, getByText } =
@@ -743,7 +758,9 @@ describe("SignInScreen: confirming with the code", () => {
     await fireEvent.press(getByTestId("auth-resend"));
 
     expect(mockedResend).toHaveBeenCalledWith(EMAIL);
-    expect(await findByTestId("auth-notice")).toHaveTextContent(CODE_SENT);
+    const notice = await findByTestId("auth-notice");
+    expect(notice).toHaveTextContent(CODE_SENT, { exact: false });
+    expect(notice).toHaveTextContent(SLOW_EMAIL_HINT, { exact: false });
   });
 
   it("shows the server's try-again message when resending too soon", async () => {
@@ -815,8 +832,9 @@ describe("SignInScreen: forgot password", () => {
     const { getByTestId, getByLabelText, queryByLabelText } = await renderAtResetStep();
 
     expect(mockedRequestReset).toHaveBeenCalledWith(EMAIL);
-    // The server's message is shown as-is
-    expect(getByTestId("auth-notice")).toHaveTextContent(RESET_SENT);
+    // The server's message is shown as-is, then the note that the email can take a minute
+    expect(getByTestId("auth-notice")).toHaveTextContent(RESET_SENT, { exact: false });
+    expect(getByTestId("auth-notice")).toHaveTextContent(SLOW_EMAIL_HINT, { exact: false });
     expect(getByTestId("auth-submit")).toHaveTextContent("Save new password");
     // The email was already given, so it isn't asked for again
     expect(queryByLabelText("Calvin email")).toBeNull();
@@ -872,13 +890,14 @@ describe("SignInScreen: forgot password", () => {
   });
 
   it("has a Resend code button that sends another reset email", async () => {
-    const { getByTestId } = await renderAtResetStep();
+    const { getByTestId, findByTestId } = await renderAtResetStep();
 
     await fireEvent.press(getByTestId("auth-resend"));
 
     // Once for "Send code", once for "Resend code"; never the sign-up confirmation email
     expect(mockedRequestReset).toHaveBeenCalledTimes(2);
     expect(mockedResend).not.toHaveBeenCalled();
+    expect(await findByTestId("auth-notice")).toHaveTextContent(SLOW_EMAIL_HINT, { exact: false });
   });
 
   it("can go back to signing in from the forgot-password step", async () => {

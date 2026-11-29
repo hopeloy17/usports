@@ -94,6 +94,10 @@ const MODE_TEXT = {
 // Shown under the "check your inbox" message after a successful sign-up
 const AFTER_SIGN_UP_HINT = "Type the 6-digit code from that email below.";
 
+// Added after every "we sent you an email" message. Calvin's email can take a minute to deliver
+// (it scans mail from new senders), and tapping Resend early would cancel the code on its way
+const SLOW_EMAIL_HINT = "It can take a minute or two to arrive. Check your Junk folder too.";
+
 // Shown when someone signs in before confirming their account (the server answers 403)
 const NEEDS_CODE =
   "Your account isn't confirmed yet. Type the code from your email below, or tap Resend code.";
@@ -169,7 +173,7 @@ export default function SignInScreen() {
         const message = await signUp(firstName, email, password);
         // The account can't be used until the email is confirmed, so don't go to the feed:
         // go to the code step (the email stays, since that's where the code was sent)
-        setNotice(`${message}\n${AFTER_SIGN_UP_HINT}`);
+        setNotice(`${message}\n${AFTER_SIGN_UP_HINT} ${SLOW_EMAIL_HINT}`);
         setMode("confirm");
         setPassword("");
         setCode("");
@@ -180,7 +184,7 @@ export default function SignInScreen() {
         router.replace("/(tabs)");
       } else if (mode === "forgot") {
         // Code sent: go to the reset step (the email stays, since that's where the code went)
-        setNotice(await requestPasswordReset(email));
+        setNotice(`${await requestPasswordReset(email)}\n${SLOW_EMAIL_HINT}`);
         setMode("reset");
         setCode("");
         setPassword("");
@@ -215,7 +219,8 @@ export default function SignInScreen() {
     setIsSubmitting(true);
 
     try {
-      setNotice(await (mode === "reset" ? requestPasswordReset(email) : resendCode(email)));
+      const message = await (mode === "reset" ? requestPasswordReset(email) : resendCode(email));
+      setNotice(`${message}\n${SLOW_EMAIL_HINT}`);
     } catch (err) {
       // e.g. "Too many attempts..." when asked again within about a minute
       setErrorMessage(err instanceof Error ? err.message : "Something went wrong. Please try again.");
