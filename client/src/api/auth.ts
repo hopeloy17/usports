@@ -17,18 +17,21 @@ export type SignInResult = {
 };
 
 /**
- * Creates a student account. The server checks the email is a calvin.edu address, and
- * Supabase then emails a confirmation link; the account can't sign in until it's clicked.
+ * Creates a student account. The server checks the email is a calvin.edu address and the
+ * first name follows the name rules, and Supabase then emails a confirmation link; the account
+ * can't sign in until it's clicked. The first name becomes the student's profile name.
  *
+ * @param firstName - The first name exactly as typed (the server trims and checks it)
  * @param email - The email exactly as typed (the server trims and lowercases it)
  * @param password - The password exactly as typed
  * @returns The server's message telling the student to check their inbox
- * @throws Error with the server's message for a non-Calvin email, an already-registered
- *   email, a weak password, or too many attempts; NETWORK_ERROR if the server can't be
- *   reached; or a general "Something went wrong (status)" message for an unreadable reply
+ * @throws Error with the server's message for a missing or invalid first name, a non-Calvin
+ *   email, an already-registered email, a weak password, or too many attempts; NETWORK_ERROR
+ *   if the server can't be reached; or a general "Something went wrong (status)" message for
+ *   an unreadable reply
  */
-export async function signUp(email: string, password: string): Promise<string> {
-  const body = (await postCredentials("/api/auth/accounts", email, password)) as {
+export async function signUp(firstName: string, email: string, password: string): Promise<string> {
+  const body = (await postJson("/api/auth/accounts", { firstName, email, password })) as {
     message: string;
   };
   return body.message;
@@ -45,19 +48,19 @@ export async function signUp(email: string, password: string): Promise<string> {
  *   or a general "Something went wrong (status)" message for an unreadable reply
  */
 export async function signIn(email: string, password: string): Promise<SignInResult> {
-  return (await postCredentials("/api/auth/sessions", email, password)) as SignInResult;
+  return (await postJson("/api/auth/sessions", { email, password })) as SignInResult;
 }
 
-// Sends { email, password } as JSON to the given server path and returns the parsed reply.
+// Sends the given fields as JSON to a server path and returns the parsed reply.
 // Shared by signUp and signIn because the request and error handling are identical.
-async function postCredentials(path: string, email: string, password: string): Promise<unknown> {
+async function postJson(path: string, fields: Record<string, string>): Promise<unknown> {
   let response: Response;
 
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify(fields),
     });
   } catch {
     // fetch only throws when the request never got a reply at all

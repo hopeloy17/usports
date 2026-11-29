@@ -8,6 +8,7 @@ import { API_BASE_URL } from "../events";
 import { NETWORK_ERROR, signIn, signUp } from "../auth";
 
 // A valid student, reused across tests
+const FIRST_NAME = "Jordan";
 const EMAIL = "jdoe12@calvin.edu";
 const PASSWORD = "correct-horse-battery";
 const USER_ID = "11111111-1111-4111-8111-111111111111";
@@ -19,6 +20,7 @@ const ALREADY_REGISTERED = "An account with this email already exists";
 const TOO_MANY = "Too many attempts; please wait a few minutes and try again";
 const NOT_VERIFIED = "Please verify your email before signing in";
 const BAD_LOGIN = "Invalid email or password";
+const FIRST_NAME_REQUIRED = "Please enter your first name";
 
 // Makes the next fetch answer with this status and JSON body, like the server would
 function mockServerReply(status: number, body: unknown) {
@@ -58,63 +60,73 @@ describe("auth API client", () => {
   // signUp -> POST /api/auth/accounts
   // =========================================================================
   describe("signUp", () => {
-    it("posts the email and password as JSON to /api/auth/accounts", async () => {
+    it("posts the first name, email and password as JSON to /api/auth/accounts", async () => {
       mockServerReply(201, { message: CHECK_INBOX });
 
-      await signUp(EMAIL, PASSWORD);
+      await signUp(FIRST_NAME, EMAIL, PASSWORD);
 
       expect(globalThis.fetch).toHaveBeenCalledTimes(1);
       expect(globalThis.fetch).toHaveBeenCalledWith(`${API_BASE_URL}/api/auth/accounts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: EMAIL, password: PASSWORD }),
+        body: JSON.stringify({ firstName: FIRST_NAME, email: EMAIL, password: PASSWORD }),
       });
     });
 
-    it("sends the email exactly as typed, leaving clean-up to the server", async () => {
-      // The server trims and lowercases the email itself, so the app doesn't duplicate that rule
+    it("sends the first name and email exactly as typed, leaving clean-up to the server", async () => {
+      // The server trims the name and trims + lowercases the email, so the app doesn't duplicate those rules
       mockServerReply(201, { message: CHECK_INBOX });
 
-      await signUp("  JDoe12@Calvin.EDU ", PASSWORD);
+      await signUp("  Jordan ", "  JDoe12@Calvin.EDU ", PASSWORD);
 
       const [, options] = (globalThis.fetch as jest.Mock).mock.calls[0];
-      expect(JSON.parse(options.body)).toEqual({ email: "  JDoe12@Calvin.EDU ", password: PASSWORD });
+      expect(JSON.parse(options.body)).toEqual({
+        firstName: "  Jordan ",
+        email: "  JDoe12@Calvin.EDU ",
+        password: PASSWORD,
+      });
+    });
+
+    it("throws the server's message when the first name is missing", async () => {
+      mockServerReply(400, { error: FIRST_NAME_REQUIRED });
+
+      await expect(signUp("", EMAIL, PASSWORD)).rejects.toThrow(FIRST_NAME_REQUIRED);
     });
 
     it("returns the server's 'check your inbox' message on success", async () => {
       mockServerReply(201, { message: CHECK_INBOX });
 
-      await expect(signUp(EMAIL, PASSWORD)).resolves.toBe(CHECK_INBOX);
+      await expect(signUp(FIRST_NAME, EMAIL, PASSWORD)).resolves.toBe(CHECK_INBOX);
     });
 
     it("throws the server's message when the email isn't a calvin.edu address", async () => {
       mockServerReply(400, { error: CALVIN_ONLY });
 
-      await expect(signUp("jdoe@gmail.com", PASSWORD)).rejects.toThrow(CALVIN_ONLY);
+      await expect(signUp(FIRST_NAME, "jdoe@gmail.com", PASSWORD)).rejects.toThrow(CALVIN_ONLY);
     });
 
     it("throws the server's message when the email is already registered", async () => {
       mockServerReply(409, { error: ALREADY_REGISTERED });
 
-      await expect(signUp(EMAIL, PASSWORD)).rejects.toThrow(ALREADY_REGISTERED);
+      await expect(signUp(FIRST_NAME, EMAIL, PASSWORD)).rejects.toThrow(ALREADY_REGISTERED);
     });
 
     it("throws the server's message when sign-ups are rate-limited", async () => {
       mockServerReply(429, { error: TOO_MANY });
 
-      await expect(signUp(EMAIL, PASSWORD)).rejects.toThrow(TOO_MANY);
+      await expect(signUp(FIRST_NAME, EMAIL, PASSWORD)).rejects.toThrow(TOO_MANY);
     });
 
     it("throws a friendly message when the server can't be reached", async () => {
       mockNetworkFailure();
 
-      await expect(signUp(EMAIL, PASSWORD)).rejects.toThrow(NETWORK_ERROR);
+      await expect(signUp(FIRST_NAME, EMAIL, PASSWORD)).rejects.toThrow(NETWORK_ERROR);
     });
 
     it("throws a general message with the status code when the reply isn't JSON", async () => {
       mockNonJsonReply(502);
 
-      await expect(signUp(EMAIL, PASSWORD)).rejects.toThrow(
+      await expect(signUp(FIRST_NAME, EMAIL, PASSWORD)).rejects.toThrow(
         "Something went wrong (502). Please try again.",
       );
     });

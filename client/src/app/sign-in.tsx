@@ -31,7 +31,7 @@ import { faEye, faEyeSlash } from "@fortawesome/free-solid-svg-icons";
 type Mode = "signIn" | "signUp";
 
 // Which text field has focus (drives the maroon focus ring), or null for none
-type Field = "email" | "password" | null;
+type Field = "firstName" | "email" | "password" | null;
 
 // Wording that changes with the mode, kept side by side so the two modes are easy to compare
 const MODE_TEXT = {
@@ -63,6 +63,7 @@ const PASSWORD_RULE = "Use at least 6 characters.";
 export default function SignInScreen() {
   // Which form is showing, and what the student has typed
   const [mode, setMode] = useState<Mode>("signIn");
+  const [firstName, setFirstName] = useState(""); // only asked for when creating an account
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
@@ -82,6 +83,8 @@ export default function SignInScreen() {
   // Lets the email field's "next" key move the cursor into the password field
   // (ComponentRef gives the instance type, which has .focus(); plain TextInput is the component type)
   const passwordRef = useRef<ComponentRef<typeof TextInput>>(null);
+  // Same for the first name field's "next" key, which moves into the email field
+  const emailRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   // Tells the rest of the app who signed in, so it shows their profile and games
   const { setSignedInUser } = useProfile();
@@ -110,7 +113,7 @@ export default function SignInScreen() {
         // replace (not push) so the back button can't return to this screen
         router.replace("/(tabs)");
       } else {
-        const message = await signUp(email, password);
+        const message = await signUp(firstName, email, password);
         // The account can't be used until the email is confirmed, so don't go to the feed:
         // switch to sign-in, keep the email ready, and clear the password field
         setNotice(message);
@@ -181,10 +184,39 @@ export default function SignInScreen() {
           </View>
 
           <View style={styles.form}>
+            {/* First name: only when creating an account. Capitalized, never autocorrected (names
+                aren't dictionary words), and autofill can offer the student's own name. The
+                server checks the name rules and sends back the message to show */}
+            {mode === "signUp" && (
+              <View style={styles.field}>
+                <Text style={styles.label}>First name</Text>
+                <TextInput
+                  testID="auth-first-name"
+                  accessibilityLabel="First name"
+                  style={[styles.input, focusedField === "firstName" && styles.inputFocused]}
+                  value={firstName}
+                  onChangeText={setFirstName}
+                  placeholder="Your first name"
+                  placeholderTextColor={colors.textMuted}
+                  autoCapitalize="words"
+                  autoCorrect={false}
+                  autoComplete="given-name"
+                  textContentType="givenName"
+                  // "next" moves on to the email instead of submitting; keep the keyboard up
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  onSubmitEditing={() => emailRef.current?.focus()}
+                  onFocus={() => setFocusedField("firstName")}
+                  onBlur={() => setFocusedField(null)}
+                />
+              </View>
+            )}
+
             {/* Email: email keyboard, no auto-capitalizing or autocorrecting the address */}
             <View style={styles.field}>
               <Text style={styles.label}>Calvin email</Text>
               <TextInput
+                ref={emailRef}
                 testID="auth-email"
                 accessibilityLabel="Calvin email"
                 style={[styles.input, focusedField === "email" && styles.inputFocused]}
