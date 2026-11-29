@@ -14,6 +14,11 @@
 //   has a profile to show; nobody else (unverified, wrong password) gets one.
 // - Sign-up asks for a first name (letters, spaces, hyphens, apostrophes, periods; up to 50),
 //   saves it with the new account, and the first sign-in uses it as the profile's name.
+// - New passwords (at sign-up and at a reset) need 8+ characters, a capital letter, a lowercase
+//   letter and a number, and the message names exactly which ones are missing. Sign-in doesn't
+//   check these rules, so accounts made before them still work.
+// - Forgot password: POST /api/auth/password-reset-emails emails a 6-digit code, and
+//   POST /api/auth/password-resets checks it, saves the new password and signs the student in.
 
 // Fake the Supabase clients so these tests never reach the real project.
 // authClient is the separate client the auth service uses for sign-up and sign-in. It is kept
@@ -27,8 +32,12 @@ jest.mock("../src/db/client", () => ({
     auth: {
       signUp: jest.fn(),
       signInWithPassword: jest.fn(),
-      verifyOtp: jest.fn(), // checks the 6-digit code from the confirmation email
+      verifyOtp: jest.fn(), // checks the 6-digit code from the confirmation or reset email
       resend: jest.fn(), // sends a new confirmation email with a new code
+      resetPasswordForEmail: jest.fn(), // sends the forgot-password email with a code
+      admin: {
+        updateUserById: jest.fn(), // saves the new password once the reset code checks out
+      },
     },
   },
 }));
@@ -50,6 +59,8 @@ const mockedSignUp = authClient.auth.signUp as jest.Mock;
 const mockedSignIn = authClient.auth.signInWithPassword as jest.Mock;
 const mockedVerifyOtp = authClient.auth.verifyOtp as jest.Mock;
 const mockedResend = authClient.auth.resend as jest.Mock;
+const mockedResetEmail = authClient.auth.resetPasswordForEmail as jest.Mock;
+const mockedUpdateUser = authClient.auth.admin.updateUserById as jest.Mock;
 // The fake profile-row writer: tests check what it was asked to save, or make it fail
 const mockedEnsureUserRow = jest.mocked(ensureUserRow);
 
@@ -60,7 +71,10 @@ const CHECK_INBOX = "Check your calvin.edu inbox to confirm your account";
 const CALVIN_ONLY = "Please use your calvin.edu email address";
 const REQUIRED = "Email and password are required";
 const ALREADY_REGISTERED = "An account with this email already exists";
-const WEAK_PASSWORD = "Password is too weak; please choose a longer password";
+const WEAK_PASSWORD =
+  "Password is too weak. Use at least 8 characters with a capital letter, a lowercase letter, and a number";
+const NEW_PASSWORD_REQUIRED = "Please enter a new password";
+const RESET_SENT = "If an account uses that email, we sent it a 6-digit code";
 const NOT_VERIFIED = "Please verify your email before signing in";
 const BAD_LOGIN = "Invalid email or password";
 const TOO_MANY = "Too many attempts; please wait a few minutes and try again";
@@ -80,7 +94,10 @@ const CODE = "123456";
 // A valid student and their details, reused across tests
 const FIRST_NAME = "Jordan";
 const EMAIL = "jdoe12@calvin.edu";
-const PASSWORD = "correct-horse-battery";
+// Meets every password rule: 8+ characters, a capital letter, a lowercase letter, a number
+const PASSWORD = "Correct-horse-battery9";
+// The password a forgot-password reset changes it to (also meets every rule)
+const NEW_PASSWORD = "Brand-new-pass5";
 const USER_ID = "11111111-1111-4111-8111-111111111111";
 const ACCESS_TOKEN = "access-token-123";
 
@@ -169,6 +186,16 @@ function postConfirm(body?: string | object) {
 
 function postResend(body?: string | object) {
   const pending = request(app).post("/api/auth/confirmation-emails");
+  return body === undefined ? pending : pending.send(body);
+}
+
+function postResetEmail(body?: string | object) {
+  const pending = request(app).post("/api/auth/password-reset-emails");
+  return body === undefined ? pending : pending.send(body);
+}
+
+function postReset(body?: string | object) {
+  const pending = request(app).post("/api/auth/password-resets");
   return body === undefined ? pending : pending.send(body);
 }
 
@@ -272,7 +299,7 @@ describe("POST /api/auth/accounts", () => {
     it("passes the password through unchanged", async () => {
       mockedSignUp.mockResolvedValue(signUpCreated());
       // Spaces and capitals are a real part of a password, so nothing may trim or lowercase it
-      const password = "  My Pass Word  ";
+      const password = "  My Pass Word 9  ";
 
       await postSignUp({ ...SIGN_UP_BODY, password });
 
@@ -477,7 +504,8 @@ describe("POST /api/auth/accounts", () => {
     it("accepts a password of exactly 72 characters", async () => {
       mockedSignUp.mockResolvedValue(signUpCreated());
 
-      const response = await postSignUp({ ...SIGN_UP_BODY, password: "p".repeat(72) });
+      // "Pp1" covers the capital, lowercase and number rules; the rest pads it to 72
+      const response = await postSignUp({ ...SIGN_UP_BODY, password: "Pp1" + "p".repeat(69) });
 
       expect(response.status).toBe(201);
       expect(mockedSignUp).toHaveBeenCalledTimes(1);
@@ -509,13 +537,49 @@ describe("POST /api/auth/accounts", () => {
     );
   });
 
-  describe("weak password", () => {
-    it("returns 400 with a clear message when Supabase says the password is too weak", async () => {
+  describe("password rules", () => {
+    // Each message names exactly what's missing, so the student knows what to fix
+    it.each([
+      ["too short", "Abcdef1", "Password needs at least 8 characters"],
+      ["no capital letter", "abcdefg1", "Password needs a capital letter"],
+      ["no lowercase letter", "ABCDEFG1", "Password needs a lowercase letter"],
+      ["no number", "Abcdefgh", "Password needs a number"],
+      ["no capital letter and no number", "abcdefgh", "Password needs a capital letter and a number"],
+      [
+        "too short, no capital letter and no number",
+        "abc",
+        "Password needs at least 8 characters, a capital letter, and a number",
+      ],
+    ])("returns 400 for a password that is %s and never calls Supabase", async (_label, password, message) => {
+      const response = await postSignUp({ ...SIGN_UP_BODY, password });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: message });
+      expect(mockedSignUp).not.toHaveBeenCalled();
+    });
+
+    it("accepts a password of exactly 8 characters that meets every rule", async () => {
+      mockedSignUp.mockResolvedValue(signUpCreated());
+
+      const response = await postSignUp({ ...SIGN_UP_BODY, password: "Abcdefg1" });
+
+      expect(response.status).toBe(201);
+    });
+
+    it("checks the first name before the password rules", async () => {
+      // One message at a time: a missing first name is reported before a weak password
+      const response = await postSignUp({ email: EMAIL, password: "abc" });
+
+      expect(response.body).toEqual({ error: FIRST_NAME_REQUIRED });
+    });
+
+    it("returns 400 with the full list of rules if Supabase still says the password is too weak", async () => {
+      // A backup, in case the Supabase dashboard's rules are ever stricter than ours
       mockedSignUp.mockResolvedValue(
-        supabaseError("weak_password", "Password should be at least 6 characters.", 422),
+        supabaseError("weak_password", "Password should contain at least one character...", 422),
       );
 
-      const response = await postSignUp({ ...SIGN_UP_BODY, password: "abc" });
+      const response = await postSignUp(SIGN_UP_BODY);
 
       expect(response.status).toBe(400);
       expect(response.body).toEqual({ error: WEAK_PASSWORD });
@@ -621,6 +685,16 @@ describe("POST /api/auth/sessions", () => {
       await postSignIn({ email: EMAIL, password: PASSWORD });
 
       expect(mockedEnsureUserRow).toHaveBeenCalledWith(expect.objectContaining({ name: "jdoe12" }));
+    });
+
+    it("still signs in a student whose older password doesn't meet the new rules", async () => {
+      // The rules only apply when choosing a new password; accounts made before them keep working
+      mockedSignIn.mockResolvedValue(signInVerified());
+
+      const response = await postSignIn({ email: EMAIL, password: "oldpass" });
+
+      expect(response.status).toBe(200);
+      expect(mockedSignIn).toHaveBeenCalledWith({ email: EMAIL, password: "oldpass" });
     });
   });
 
@@ -975,6 +1049,207 @@ describe("POST /api/auth/confirmation-emails", () => {
     mockedResend.mockResolvedValue(supabaseError("unexpected_failure", "secret details", 500));
 
     const response = await postResend({ email: EMAIL });
+
+    expect(response.status).toBe(500);
+    expect(response.body).toEqual({ error: "Internal server error" });
+  });
+});
+
+// ===========================================================================
+// POST /api/auth/password-reset-emails: "Forgot password?" emails a 6-digit code
+// ===========================================================================
+describe("POST /api/auth/password-reset-emails", () => {
+  it("asks Supabase to email a reset code and gives the same reply whether or not an account exists", async () => {
+    // Supabase doesn't say whether the email has an account, and neither do we, so nobody can
+    // use this to find out who has an account
+    mockedResetEmail.mockResolvedValue({ data: {}, error: null });
+
+    const response = await postResetEmail({ email: "  JDoe12@Calvin.EDU " });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ message: RESET_SENT });
+    expect(mockedResetEmail).toHaveBeenCalledWith(EMAIL);
+  });
+
+  it("returns 400 when the email is missing", async () => {
+    const response = await postResetEmail({});
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({ error: EMAIL_REQUIRED });
+    expect(mockedResetEmail).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for a non-Calvin email and never calls Supabase", async () => {
+    const response = await postResetEmail({ email: "jdoe@gmail.com" });
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({ error: CALVIN_ONLY });
+    expect(mockedResetEmail).not.toHaveBeenCalled();
+  });
+
+  it.each(["over_email_send_rate_limit", "over_request_rate_limit"])(
+    "returns 429 with the try-again message when Supabase reports %s",
+    async (code) => {
+      mockedResetEmail.mockResolvedValue(supabaseError(code, "Rate limit", 429));
+
+      const response = await postResetEmail({ email: EMAIL });
+
+      expect(response.status).toBe(429);
+      expect(response.body).toEqual({ error: TOO_MANY });
+    },
+  );
+
+  it("returns 500 without leaking Supabase's message for an unexpected error", async () => {
+    silenceErrorLog();
+    mockedResetEmail.mockResolvedValue(supabaseError("unexpected_failure", "secret details", 500));
+
+    const response = await postResetEmail({ email: EMAIL });
+
+    expect(response.status).toBe(500);
+    expect(response.body).toEqual({ error: "Internal server error" });
+  });
+});
+
+// ===========================================================================
+// POST /api/auth/password-resets: check the reset code, save the new password, sign in
+// ===========================================================================
+describe("POST /api/auth/password-resets", () => {
+  // A complete, valid reset form
+  const RESET_BODY = { email: EMAIL, code: CODE, newPassword: NEW_PASSWORD };
+
+  describe("right code and a good new password", () => {
+    it("saves the new password and signs the student in", async () => {
+      // A right reset code starts a session, like a sign-in
+      mockedVerifyOtp.mockResolvedValue(signInVerified());
+      mockedUpdateUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
+
+      const response = await postReset(RESET_BODY);
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ userId: USER_ID, accessToken: ACCESS_TOKEN });
+      // "recovery" is Supabase's name for a forgot-password code
+      expect(mockedVerifyOtp).toHaveBeenCalledWith({ email: EMAIL, token: CODE, type: "recovery" });
+      expect(mockedUpdateUser).toHaveBeenCalledWith(USER_ID, { password: NEW_PASSWORD });
+    });
+
+    it("trims and lowercases the email, and ignores spaces inside the code", async () => {
+      mockedVerifyOtp.mockResolvedValue(signInVerified());
+      mockedUpdateUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
+
+      await postReset({ ...RESET_BODY, email: "  JDoe12@Calvin.EDU ", code: " 123 456 " });
+
+      expect(mockedVerifyOtp).toHaveBeenCalledWith({ email: EMAIL, token: CODE, type: "recovery" });
+    });
+
+    it("creates the student's profile if they never signed in before", async () => {
+      // Someone can forget their password before ever signing in; they still need a profile
+      mockedVerifyOtp.mockResolvedValue(signInVerified({ first_name: FIRST_NAME }));
+      mockedUpdateUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
+
+      await postReset(RESET_BODY);
+
+      expect(mockedEnsureUserRow).toHaveBeenCalledWith(
+        expect.objectContaining({ id: USER_ID, name: FIRST_NAME, school_email: EMAIL }),
+      );
+    });
+  });
+
+  describe("wrong or expired code", () => {
+    it("returns 400 with a clear message and leaves the password alone", async () => {
+      mockedVerifyOtp.mockResolvedValue(
+        supabaseError("otp_expired", "Token has expired or is invalid", 403),
+      );
+
+      const response = await postReset(RESET_BODY);
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: BAD_CODE });
+      expect(mockedUpdateUser).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("new password problems", () => {
+    // Checked before the code, so a weak password never uses up the student's code
+    it("returns 400 naming what's missing and never checks the code", async () => {
+      const response = await postReset({ ...RESET_BODY, newPassword: "abcdefgh" });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: "Password needs a capital letter and a number" });
+      expect(mockedVerifyOtp).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["no new password", { email: EMAIL, code: CODE }],
+      ["an empty new password", { ...RESET_BODY, newPassword: "" }],
+      ["a new password that is not text", { ...RESET_BODY, newPassword: 12345678 }],
+    ])("returns 400 for %s and never checks the code", async (_label, body) => {
+      const response = await postReset(body);
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: NEW_PASSWORD_REQUIRED });
+      expect(mockedVerifyOtp).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 for a new password longer than 72 bytes", async () => {
+      const response = await postReset({ ...RESET_BODY, newPassword: "Pp1" + "p".repeat(70) });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: PASSWORD_TOO_LONG });
+      expect(mockedVerifyOtp).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 with the full list of rules if Supabase still says the password is too weak", async () => {
+      mockedVerifyOtp.mockResolvedValue(signInVerified());
+      mockedUpdateUser.mockResolvedValue(supabaseError("weak_password", "Password is weak", 422));
+
+      const response = await postReset(RESET_BODY);
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: WEAK_PASSWORD });
+    });
+  });
+
+  describe("missing or invalid email or code", () => {
+    it("returns 400 when the email is missing", async () => {
+      const response = await postReset({ code: CODE, newPassword: NEW_PASSWORD });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: EMAIL_REQUIRED });
+      expect(mockedVerifyOtp).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 for a non-Calvin email", async () => {
+      const response = await postReset({ ...RESET_BODY, email: "jdoe@gmail.com" });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: CALVIN_ONLY });
+      expect(mockedVerifyOtp).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 for a code that isn't 6 digits", async () => {
+      const response = await postReset({ ...RESET_BODY, code: "12345" });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: CODE_REQUIRED });
+      expect(mockedVerifyOtp).not.toHaveBeenCalled();
+    });
+  });
+
+  it("returns 429 when Supabase reports too many attempts", async () => {
+    mockedVerifyOtp.mockResolvedValue(supabaseError("over_request_rate_limit", "Rate limit", 429));
+
+    const response = await postReset(RESET_BODY);
+
+    expect(response.status).toBe(429);
+    expect(response.body).toEqual({ error: TOO_MANY });
+  });
+
+  it("returns 500 without leaking Supabase's message when saving the password fails", async () => {
+    silenceErrorLog();
+    mockedVerifyOtp.mockResolvedValue(signInVerified());
+    mockedUpdateUser.mockResolvedValue(supabaseError("unexpected_failure", "secret details", 500));
+
+    const response = await postReset(RESET_BODY);
 
     expect(response.status).toBe(500);
     expect(response.body).toEqual({ error: "Internal server error" });

@@ -11,6 +11,11 @@
 // Sign-up also asks for the student's first name. It's saved with the Supabase account (as
 // "user metadata") because the student's profile row can't be created until their first
 // sign-in; that sign-in then uses it as the profile's name.
+//
+// Forgot password works the same way as confirming: Supabase emails a 6-digit code
+// (requestPasswordReset), and typing it with a new password saves that password and signs the
+// student in (resetPassword). New passwords, at sign-up and at a reset, must follow
+// PASSWORD_RULES; sign-in doesn't check them, so passwords made before the rules still work.
 import { authClient } from "../db/client";
 import { ensureUserRow } from "../db";
 import {
@@ -28,7 +33,10 @@ const CHECK_INBOX = "Check your calvin.edu inbox to confirm your account";
 const CALVIN_ONLY = "Please use your calvin.edu email address";
 const REQUIRED = "Email and password are required";
 const ALREADY_REGISTERED = "An account with this email already exists";
-const WEAK_PASSWORD = "Password is too weak; please choose a longer password";
+// Only used if Supabase refuses a password that passed PASSWORD_RULES (its dashboard rules
+// should match ours), so it lists every rule
+const WEAK_PASSWORD =
+  "Password is too weak. Use at least 8 characters with a capital letter, a lowercase letter, and a number";
 const NOT_VERIFIED = "Please verify your email before signing in";
 const BAD_LOGIN = "Invalid email or password";
 const TOO_MANY = "Too many attempts; please wait a few minutes and try again";
@@ -42,6 +50,24 @@ const EMAIL_REQUIRED = "Please enter your calvin.edu email";
 const CODE_REQUIRED = "Enter the 6-digit code from your email";
 const BAD_CODE = "That code is wrong or has expired. Check your newest email, or tap Resend code";
 const CODE_SENT = "We sent a new code to your calvin.edu inbox";
+// Worded so it doesn't reveal whether the email has an account
+const RESET_SENT = "If an account uses that email, we sent it a 6-digit code";
+const NEW_PASSWORD_REQUIRED = "Please enter a new password";
+
+// The shortest new password accepted, counted in characters as people see them
+// (supabase/config.toml: minimum_password_length; the hosted project's setting must match)
+const MIN_PASSWORD_LENGTH = 8;
+
+// What every new password needs (supabase/config.toml: password_requirements =
+// "lower_upper_letters_digits"). Each rule's `needs` text finishes the sentence
+// "Password needs ...", so the message names exactly what's missing. The letters are plain A-Z and
+// a-z because that's what Supabase checks, so our check and Supabase's always agree.
+const PASSWORD_RULES: { needs: string; isMet: (password: string) => boolean }[] = [
+  { needs: `at least ${MIN_PASSWORD_LENGTH} characters`, isMet: (p) => [...p].length >= MIN_PASSWORD_LENGTH },
+  { needs: "a capital letter", isMet: (p) => /[A-Z]/.test(p) },
+  { needs: "a lowercase letter", isMet: (p) => /[a-z]/.test(p) },
+  { needs: "a number", isMet: (p) => /[0-9]/.test(p) },
+];
 
 // The confirmation code: exactly 6 digits (supabase/config.toml: otp_length = 6; the hosted
 // project's "Email OTP Length" must match)
@@ -113,8 +139,9 @@ type Credentials = {
  *   and a text `firstName` (see checkFirstName for the rules).
  * @returns A message telling the student to check their calvin.edu inbox
  * @throws ValidationError if the email or password is missing or not text, if the email is not
- *   a calvin.edu address, if the first name is missing or breaks the name rules (in all of these
- *   cases Supabase is not called), or if Supabase says the password is too weak
+ *   a calvin.edu address, if the first name is missing or breaks the name rules, if the password
+ *   breaks PASSWORD_RULES (in all of these cases Supabase is not called), or if Supabase says the
+ *   password is too weak
  * @throws ConflictError if a confirmed account with this email already exists
  * @throws TooManyRequestsError if Supabase's email or request rate limit has been hit
  * @throws Error for any other Supabase failure; the error handler turns it into a 500
@@ -124,6 +151,8 @@ export async function signUpStudent(input: unknown): Promise<SignUpResult> {
   // Email and password first, so their messages come first, as they did before first names
   const { email, password } = readCredentials(input);
   const firstName = readFirstName(input);
+  // Password rules last, so the messages come in the order the form is filled in
+  checkPasswordRules(password);
 
   // The first name rides along as user metadata; signInStudent reads it back on first sign-in
   const { data, error } = await authClient.auth.signUp({
@@ -222,26 +251,11 @@ export async function confirmSignUp(input: unknown): Promise<SignInResult> {
   const code = readCode(input);
 
   // type "email" checks a code from an email; for a new account it also confirms the email
-  const { data, error } = await authClient.auth.verifyOtp({ email, token: code, type: "email" });
+  const { user, session } = await verifyCode(email, code, "email");
 
-  if (error) {
-    throwIfRateLimited(error.code);
+  await saveProfileIfNew(user, email);
 
-    // Supabase uses this one code for both a wrong code and an expired one
-    if (error.code === "otp_expired") {
-      throw new ValidationError(BAD_CODE);
-    }
-
-    throw new Error(`verifyOtp failed: ${error.message}`);
-  }
-
-  if (!data.user || !data.session) {
-    throw new Error("verifyOtp succeeded but returned no user or session");
-  }
-
-  await saveProfileIfNew(data.user, email);
-
-  return { userId: data.user.id, accessToken: data.session.access_token };
+  return { userId: user.id, accessToken: session.access_token };
 }
 
 /**
@@ -265,6 +279,94 @@ export async function resendConfirmation(input: unknown): Promise<SignUpResult> 
   }
 
   return { message: CODE_SENT };
+}
+
+/**
+ * "Forgot password?": has Supabase email a 6-digit reset code. The reply is the same whether or
+ * not the email has an account (Supabase doesn't say either), so nobody can use this to find out
+ * who has one. Supabase allows about one email per minute to the same address.
+ *
+ * @param input - The request body; must be an object with a text `email` (a calvin.edu address)
+ * @returns A message saying a code was sent if the email has an account
+ * @throws ValidationError if the email is missing or not a calvin.edu address (Supabase is not called)
+ * @throws TooManyRequestsError if Supabase's email or request rate limit has been hit
+ * @throws Error for any other Supabase failure; the error handler turns it into a 500
+ */
+export async function requestPasswordReset(input: unknown): Promise<SignUpResult> {
+  const email = readEmail(input);
+
+  const { error } = await authClient.auth.resetPasswordForEmail(email);
+
+  if (error) {
+    throwIfRateLimited(error.code);
+    throw new Error(`resetPasswordForEmail failed: ${error.message}`);
+  }
+
+  return { message: RESET_SENT };
+}
+
+/**
+ * Finishes "Forgot password?": checks the 6-digit code from the reset email, saves the new
+ * password, and signs the student in, so they go straight to the app.
+ *
+ * @param input - The request body; typed unknown because it comes straight from the request.
+ *   Must be an object with a text `email` (a calvin.edu address), a text `code` of 6 digits
+ *   (spaces inside are ignored), and a text `newPassword` that follows PASSWORD_RULES.
+ * @returns The student's user id and an access token, like a sign-in
+ * @throws ValidationError if the email, code or new password is missing or malformed, or the new
+ *   password breaks PASSWORD_RULES (all checked before the code, so a bad password never uses it
+ *   up), if the code is wrong or expired, or if Supabase says the password is too weak
+ * @throws TooManyRequestsError if Supabase's request rate limit has been hit
+ * @throws Error for any other Supabase failure; the error handler turns it into a 500
+ */
+export async function resetPassword(input: unknown): Promise<SignInResult> {
+  const email = readEmail(input);
+  const code = readCode(input);
+  const newPassword = readNewPassword(input);
+
+  // "recovery" is Supabase's name for a forgot-password code
+  const { user, session } = await verifyCode(email, code, "recovery");
+
+  // The admin call uses the server's key, so it doesn't depend on which student authClient last
+  // signed in (requests from different students can overlap)
+  const { error } = await authClient.auth.admin.updateUserById(user.id, { password: newPassword });
+
+  if (error) {
+    if (error.code === "weak_password") {
+      throw new ValidationError(WEAK_PASSWORD);
+    }
+
+    throw new Error(`updateUserById failed: ${error.message}`);
+  }
+
+  // A student can forget their password before ever signing in, so make sure they have a profile
+  await saveProfileIfNew(user, email);
+
+  return { userId: user.id, accessToken: session.access_token };
+}
+
+// Checks a 6-digit code from an email with Supabase: "email" for a sign-up confirmation,
+// "recovery" for a forgot-password reset. A right code also starts a session for the student.
+// Shared by confirmSignUp and resetPassword so both treat a wrong code the same way.
+async function verifyCode(email: string, code: string, type: "email" | "recovery") {
+  const { data, error } = await authClient.auth.verifyOtp({ email, token: code, type });
+
+  if (error) {
+    throwIfRateLimited(error.code);
+
+    // Supabase uses this one code for both a wrong code and an expired one
+    if (error.code === "otp_expired") {
+      throw new ValidationError(BAD_CODE);
+    }
+
+    throw new Error(`verifyOtp failed: ${error.message}`);
+  }
+
+  if (!data.user || !data.session) {
+    throw new Error("verifyOtp succeeded but returned no user or session");
+  }
+
+  return { user: data.user, session: data.session };
 }
 
 // First sign-in (by password or by confirmation code): create the student's profile row
@@ -321,13 +423,52 @@ function readCredentials(input: unknown): Credentials {
     throw new ValidationError(CALVIN_ONLY);
   }
 
-  // Measured in bytes (UTF-8), the way Supabase measures it: plain letters and digits are
-  // 1 byte each, accented letters 2, emoji 4
+  throwIfPasswordTooLong(password);
+
+  return { email: normalizedEmail, password };
+}
+
+// Refuses a password Supabase couldn't store in full. Measured in bytes (UTF-8), the way
+// Supabase measures it: plain letters and digits are 1 byte each, accented letters 2, emoji 4
+function throwIfPasswordTooLong(password: string): void {
   if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) {
     throw new ValidationError(PASSWORD_TOO_LONG);
   }
+}
 
-  return { email: normalizedEmail, password };
+// Refuses a new password that breaks any of PASSWORD_RULES, naming every rule it's missing
+// (e.g. "Password needs a capital letter and a number"). Only for new passwords, never sign-in
+function checkPasswordRules(password: string): void {
+  const missing = PASSWORD_RULES.filter((rule) => !rule.isMet(password)).map((rule) => rule.needs);
+
+  if (missing.length > 0) {
+    throw new ValidationError(`Password needs ${listWithAnd(missing)}`);
+  }
+}
+
+// Joins phrases the way a sentence would: "a", "a and b", "a, b, and c"
+function listWithAnd(items: string[]): string {
+  if (items.length <= 2) {
+    return items.join(" and ");
+  }
+
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+}
+
+// Reads the new password from a reset request body (already known to be an object, because
+// readEmail checked it first) and checks it's text, not too long, and follows PASSWORD_RULES.
+// Returned exactly as typed, like every password
+function readNewPassword(input: unknown): string {
+  const { newPassword } = input as Record<string, unknown>;
+
+  if (typeof newPassword !== "string" || newPassword === "") {
+    throw new ValidationError(NEW_PASSWORD_REQUIRED);
+  }
+
+  throwIfPasswordTooLong(newPassword);
+  checkPasswordRules(newPassword);
+
+  return newPassword;
 }
 
 // Reads just the email from a request body (for the code and resend requests): it must be a
