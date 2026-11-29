@@ -2,9 +2,11 @@ import { act, render, renderHook, waitFor } from "@testing-library/react-native"
 import React from "react";
 import * as profileApi from "../../api/profile";
 import { clearSession, loadSession } from "../../api/session";
+import * as sportsApi from "../../api/sports";
 import { ProfileProvider, useProfile } from "../ProfileContext";
 
 jest.mock("../../api/profile");
+jest.mock("../../api/sports");
 
 // Another student who signed in on this device earlier
 const STUDENT_A_ID = "33333333-3333-4333-8333-333333333333";
@@ -48,6 +50,21 @@ describe("ProfileContext", () => {
         profilePhotoUrl: null,
       }),
     );
+    (sportsApi.fetchSportsCatalogApi as jest.Mock).mockResolvedValue([
+      { id: 1, name: "Basketball", category: "Court", typical_team_size: 10 },
+      { id: 2, name: "Soccer", category: "Field", typical_team_size: 22 },
+    ]);
+    (sportsApi.fetchMyProfileSportsApi as jest.Mock).mockResolvedValue([]);
+    (sportsApi.saveMyProfileSportApi as jest.Mock).mockImplementation(
+      async (input: sportsApi.SaveUserSportInput) => ({
+        sportId: input.sportId,
+        sportName: input.sportId === 2 ? "Soccer" : "Basketball",
+        category: input.sportId === 2 ? "Field" : "Court",
+        skillLevel: input.skillLevel,
+        isLookingForPlayers: input.isLookingForPlayers ?? false,
+      }),
+    );
+    (sportsApi.deleteMyProfileSportApi as jest.Mock).mockResolvedValue(undefined);
   });
 
   it("provides default profile data", async () => {
@@ -258,5 +275,53 @@ describe("ProfileContext", () => {
     );
 
     errorSpy.mockRestore();
+  });
+  it("loads, saves, and removes profile sports through the sports API", async () => {
+    (profileApi.fetchProfile as jest.Mock).mockResolvedValue(NEW_STUDENT);
+    (sportsApi.fetchMyProfileSportsApi as jest.Mock).mockResolvedValue([
+      {
+        sportId: 1,
+        sportName: "Basketball",
+        category: "Court",
+        skillLevel: "intermediate",
+        isLookingForPlayers: true,
+      },
+    ]);
+
+    const { result } = await renderHook(() => useProfile(), { wrapper });
+    await act(async () => {
+      result.current.setSignedInUser({ userId: NEW_ID, accessToken: "token-abc" });
+    });
+
+    await waitFor(() => expect(result.current.userSports).toHaveLength(1));
+    expect(result.current.availableSports).toHaveLength(2);
+
+    // Save a second sport and verify it converts Title Case ("Advanced") to lowercase ("advanced")
+    await act(async () => {
+      await result.current.saveUserSport(2, "Advanced", false);
+    });
+
+    expect(sportsApi.saveMyProfileSportApi).toHaveBeenCalledWith({
+      sportId: 2,
+      skillLevel: "advanced",
+      isLookingForPlayers: false,
+    });
+    expect(result.current.userSports).toHaveLength(2);
+
+    // Remove the first sport and verify it is deleted from the server and local state
+    await act(async () => {
+      await result.current.removeUserSport(1);
+    });
+
+    expect(sportsApi.deleteMyProfileSportApi).toHaveBeenCalledWith(1);
+    expect(result.current.userSports).toEqual([
+      {
+        sportId: 2,
+        sportName: "Soccer",
+        category: "Field",
+        skillLevel: "advanced",
+        isLookingForPlayers: false,
+      },
+    ]);
   });
 });

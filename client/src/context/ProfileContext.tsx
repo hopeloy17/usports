@@ -14,6 +14,15 @@ import {
   updateProfileApi,
 } from "../api/profile";
 import {
+  CatalogSport,
+  deleteMyProfileSportApi,
+  fetchMyProfileSportsApi,
+  fetchSportsCatalogApi,
+  saveMyProfileSportApi,
+  SkillLevelOption,
+  UserSportProfile,
+} from "../api/sports";
+import {
   SESSION_NOT_CHECKED,
   clearSession,
   getSavedSessionSnapshot,
@@ -39,12 +48,24 @@ export type Profile = {
 
 type ProfileContextType = {
   profile: Profile;
+  // All sports available in the database catalog so the user can choose which ones to add
+  availableSports: CatalogSport[];
+  // The sports and skill levels currently saved on the signed-in student's profile
+  userSports: UserSportProfile[];
   loading: boolean;
   error: string | null;
   refreshProfile: () => Promise<void>;
   updateProfile: (
     changes: Partial<Omit<Profile, "id" | "email">>,
   ) => Promise<void>;
+  // Saves a sport and skill tier to the user_sports table and updates local state
+  saveUserSport: (
+    sportId: number,
+    skillLevel: SkillLevel,
+    isLookingForPlayers?: boolean,
+  ) => Promise<void>;
+  // Removes a sport from the user_sports table and updates local state
+  removeUserSport: (sportId: number) => Promise<void>;
   // True when someone is signed in on this device (on the web this survives a reload)
   isSignedIn: boolean;
   // False only while the web page is still starting up and hasn't read the saved sign-in yet.
@@ -72,6 +93,11 @@ const initialProfile: Profile = {
 // nothing from the previous student (name, bio, class year) ever shows for the new one
 function blankProfile(id: string): Profile {
   return { id, displayName: "", email: "", skillLevel: initialProfile.skillLevel };
+}
+
+// Converts the SkillLevel string from Title Case ("Beginner") to the lowercase database enum ("beginner")
+function toDatabaseSkillLevel(level: SkillLevel): SkillLevelOption {
+  return level.toLowerCase() as SkillLevelOption;
 }
 
 // `startingProfile` lets tests start as a specific student, already signed in
@@ -109,6 +135,14 @@ export function ProfileProvider({
   });
   const profile = profilesById[currentId] ?? blankProfile(currentId);
 
+  // System sports catalog and each student's configured sports, keyed by student id so switching
+  // accounts never mixes one student's sports with another's
+  const [availableSports, setAvailableSports] = useState<CatalogSport[]>([]);
+  const [userSportsById, setUserSportsById] = useState<
+    Record<string, UserSportProfile[]>
+  >({});
+  const userSports = userSportsById[currentId] ?? [];
+
   // True only while a profile load is in progress
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -119,7 +153,19 @@ export function ProfileProvider({
     setLoading(true);
     setError(null);
     try {
-      const serverProfile = await fetchProfile(id);
+      // Fetch the user's profile row, the sports catalog, and their user_sports rows in parallel
+      const [serverProfile, catalog, sports] = await Promise.all([
+        fetchProfile(id),
+        fetchSportsCatalogApi(),
+        fetchMyProfileSportsApi(),
+      ]);
+
+      setAvailableSports(catalog);
+      setUserSportsById((all) => ({
+        ...all,
+        [id]: sports,
+      }));
+
       setProfilesById((all) => {
         const prev = all[id] ?? blankProfile(id);
         return {
@@ -214,6 +260,48 @@ export function ProfileProvider({
     }
   };
 
+  // Adds or updates a sport and skill tier in user_sports, then syncs the saved row into state
+  const saveUserSport: ProfileContextType["saveUserSport"] = async (
+    sportId,
+    skillLevel,
+    isLookingForPlayers = false,
+  ) => {
+    const id = currentId;
+    setError(null);
+    const saved = await saveMyProfileSportApi({
+      sportId,
+      skillLevel: toDatabaseSkillLevel(skillLevel),
+      isLookingForPlayers,
+    });
+
+    setUserSportsById((all) => {
+      const current = all[id] ?? [];
+      const exists = current.some((item) => item.sportId === saved.sportId);
+      return {
+        ...all,
+        [id]: exists
+          ? current.map((item) =>
+              item.sportId === saved.sportId ? saved : item,
+            )
+          : [...current, saved],
+      };
+    });
+  };
+
+  // Removes a sport from user_sports on the server and filters it out of local profile state
+  const removeUserSport: ProfileContextType["removeUserSport"] = async (
+    sportId,
+  ) => {
+    const id = currentId;
+    setError(null);
+    await deleteMyProfileSportApi(sportId);
+
+    setUserSportsById((all) => ({
+      ...all,
+      [id]: (all[id] ?? []).filter((item) => item.sportId !== sportId),
+    }));
+  };
+
   return (
     <ProfileContext.Provider
       value={{
@@ -226,6 +314,10 @@ export function ProfileProvider({
         sessionChecked,
         setSignedInUser,
         signOut,
+        saveUserSport,
+        removeUserSport,
+        availableSports,
+        userSports,
       }}
     >
       {children}
