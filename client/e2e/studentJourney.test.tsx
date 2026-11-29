@@ -44,7 +44,6 @@ describe("student journey", () => {
     await act(async () => router.push("/profile"));
     await press(app.getByTestId("edit-profile-button"));
     await fireEvent.changeText(app.getByTestId("display-name-input"), "Taylor");
-    await press(app.getByTestId("skill-option-Advanced"));
     await press(app.getByTestId("save-profile-button"));
     expect(app.getByTestId("profile-name")).toHaveTextContent("Taylor");
 

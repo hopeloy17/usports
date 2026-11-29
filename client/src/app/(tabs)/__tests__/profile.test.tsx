@@ -121,7 +121,6 @@ describe("ProfileScreen", () => {
     const { findByText } = await renderWithProviders(<ProfileScreen />);
 
     expect(await findByText("student@calvin.edu")).toBeTruthy();
-    expect(await findByText("Intermediate")).toBeTruthy();
     expect(await findByText("You haven't joined any games yet.")).toBeTruthy();
   });
 
@@ -135,11 +134,9 @@ describe("ProfileScreen", () => {
     await act(async () =>
       fireEvent.changeText(getByPlaceholderText("Your name"), "Jordan K."),
     );
-    await act(async () => fireEvent.press(getByText("Advanced")));
     await act(async () => fireEvent.press(getByText("Save")));
 
     expect(await findByText("Jordan K.")).toBeTruthy();
-    expect(await findByText("Advanced")).toBeTruthy();
     expect(profileApi.updateProfileApi).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({ name: "Jordan K." }),
@@ -221,7 +218,7 @@ describe("ProfileScreen", () => {
     // replace (not push) so the back button can't return to the signed-out profile
     expect(router.replace).toHaveBeenCalledWith("/sign-in");
   });
-  // Verifies a signed-in student can add a sport with a chosen skill tier and see it in My Sports
+  // Verifies a signed-in student can open "+ Add Sport", pick a sport and skill tier, and see it in My Sports
   it("adds a sport and skill level to the student's profile", async () => {
     saveSession({
       userId: "11111111-1111-1111-1111-111111111111",
@@ -232,27 +229,25 @@ describe("ProfileScreen", () => {
       <ProfileScreen />,
     );
 
-    // Wait for the sports catalog chip to load, then select Soccer + Advanced + Looking for players
-    const soccerChip = await findByTestId("catalog-sport-2");
-    await act(async () => fireEvent.press(soccerChip));
+    // Open "+ Add Sport", then select Soccer + Advanced
+    const openAddButton = await findByTestId("open-add-sport-button");
+    await act(async () => fireEvent.press(openAddButton));
+    await act(async () => fireEvent.press(getByTestId("catalog-sport-2")));
     await act(async () =>
       fireEvent.press(getByTestId("sport-skill-option-Advanced")),
     );
-    await act(async () =>
-      fireEvent.press(getByTestId("looking-for-players-toggle")),
-    );
     await act(async () => fireEvent.press(getByTestId("save-sport-button")));
 
-    // Confirm the API received lowercase "advanced" and the saved row appears in My Sports
+    // Confirm the API received lowercase "advanced" and default isLookingForPlayers: false
     expect(sportsApi.saveMyProfileSportApi).toHaveBeenCalledWith({
       sportId: 2,
       skillLevel: "advanced",
-      isLookingForPlayers: true,
+      isLookingForPlayers: false,
     });
-    // Verify the saved row renders the sport name, formatted skill level, and looking-for-players badge
+    // Verify the saved row renders the sport name and formatted skill level
     const savedRow = await findByTestId("user-sport-row-2");
     expect(savedRow).toHaveTextContent(/Soccer/);
-    expect(savedRow).toHaveTextContent(/Advanced • Looking for players/);
+    expect(savedRow).toHaveTextContent(/Advanced/);
   });
 
   // Verifies a signed-in student can remove a saved sport from their profile
@@ -281,5 +276,44 @@ describe("ProfileScreen", () => {
 
     expect(sportsApi.deleteMyProfileSportApi).toHaveBeenCalledWith(1);
     expect(queryByTestId("user-sport-row-1")).toBeNull();
+  });
+
+  // Verifies a signed-in student can edit an existing sport's skill level (e.g. Beginner -> Advanced)
+  it("edits an existing sport's skill level on the student's profile", async () => {
+    saveSession({
+      userId: "11111111-1111-1111-1111-111111111111",
+      accessToken: "token-abc",
+    });
+    (sportsApi.fetchMyProfileSportsApi as jest.Mock).mockResolvedValue([
+      {
+        sportId: 1,
+        sportName: "Basketball",
+        category: "Court",
+        skillLevel: "beginner",
+        isLookingForPlayers: false,
+      },
+    ]);
+
+    const { findByTestId, getByTestId } = await renderWithProviders(
+      <ProfileScreen />,
+    );
+
+    // Tap Edit on Basketball, switch skill level from Beginner to Advanced, and submit
+    const editButton = await findByTestId("edit-sport-1");
+    await act(async () => fireEvent.press(editButton));
+    await act(async () =>
+      fireEvent.press(getByTestId("sport-skill-option-Advanced")),
+    );
+    await act(async () => fireEvent.press(getByTestId("save-sport-button")));
+
+    // Confirm PUT /api/profile/sports is called with "advanced" and the row updates
+    expect(sportsApi.saveMyProfileSportApi).toHaveBeenCalledWith({
+      sportId: 1,
+      skillLevel: "advanced",
+      isLookingForPlayers: false,
+    });
+    const updatedRow = await findByTestId("user-sport-row-1");
+    expect(updatedRow).toHaveTextContent(/Basketball/);
+    expect(updatedRow).toHaveTextContent(/Advanced/);
   });
 });
