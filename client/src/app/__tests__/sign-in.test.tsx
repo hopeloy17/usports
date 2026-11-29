@@ -37,6 +37,7 @@ const mockedSignUp = jest.mocked(authApi.signUp);
 const mockedReplace = jest.mocked(router.replace);
 
 // A valid student, reused across tests
+const FIRST_NAME = "Jordan";
 const EMAIL = "jdoe12@calvin.edu";
 const PASSWORD = "correct-horse-battery";
 
@@ -47,6 +48,7 @@ const ALREADY_REGISTERED = "An account with this email already exists";
 const TOO_MANY = "Too many attempts; please wait a few minutes and try again";
 const NOT_VERIFIED = "Please verify your email before signing in";
 const BAD_LOGIN = "Invalid email or password";
+const FIRST_NAME_REQUIRED = "Please enter your first name";
 
 // The screen's own wording for each mode (heading + one line on why)
 const SIGN_IN_SUBTITLE = "Use your Calvin email to find pickup games.";
@@ -85,6 +87,11 @@ async function renderScreen({ topInset = 0 }: { topInset?: number } = {}) {
     await fireEvent.changeText(screen.getByLabelText("Password"), password);
   };
 
+  // Type into the first name field (only there in create-account mode)
+  const typeFirstName = async (firstName: string) => {
+    await fireEvent.changeText(screen.getByLabelText("First name"), firstName);
+  };
+
   // Press the main button (its text depends on the mode, so use its testID)
   const pressSubmit = async () => {
     await fireEvent.press(screen.getByTestId("auth-submit"));
@@ -95,7 +102,7 @@ async function renderScreen({ topInset = 0 }: { topInset?: number } = {}) {
     await fireEvent.press(screen.getByTestId("auth-toggle-mode"));
   };
 
-  return { ...screen, typeCredentials, pressSubmit, toggleMode };
+  return { ...screen, typeCredentials, typeFirstName, pressSubmit, toggleMode };
 }
 
 // Reset the fakes so one test's answers never leak into the next
@@ -443,17 +450,55 @@ describe("SignInScreen: creating an account", () => {
     expect(queryByText("Use at least 6 characters.")).toBeNull();
   });
 
-  it("sends the typed email and password to signUp, not signIn", async () => {
+  it("asks for a first name only when creating an account", async () => {
+    const { toggleMode, queryByLabelText, getByLabelText, getByText } = await renderScreen();
+
+    // Signing in doesn't need a name
+    expect(queryByLabelText("First name")).toBeNull();
+
+    await toggleMode();
+    expect(getByText("First name")).toBeTruthy(); // the visible label
+    expect(getByLabelText("First name")).toBeTruthy(); // the field screen readers find
+  });
+
+  it("sets up the first name field for typing a name", async () => {
+    const { toggleMode, getByLabelText } = await renderScreen();
+
+    await toggleMode();
+    const field = getByLabelText("First name");
+
+    // Capital first letter, no autocorrect turning names into words, and autofill offers their name
+    expect(field.props.autoCapitalize).toBe("words");
+    expect(field.props.autoCorrect).toBe(false);
+    expect(field.props.autoComplete).toBe("given-name");
+    expect(field.props.textContentType).toBe("givenName");
+    // "next" moves on to the email instead of submitting
+    expect(field.props.returnKeyType).toBe("next");
+  });
+
+  it("sends the typed first name, email and password to signUp, not signIn", async () => {
     mockedSignUp.mockResolvedValue(CHECK_INBOX);
-    const { toggleMode, typeCredentials, pressSubmit } = await renderScreen();
+    const { toggleMode, typeFirstName, typeCredentials, pressSubmit } = await renderScreen();
+
+    await toggleMode();
+    await typeFirstName(FIRST_NAME);
+    await typeCredentials(EMAIL, PASSWORD);
+    await pressSubmit();
+
+    expect(mockedSignUp).toHaveBeenCalledTimes(1);
+    expect(mockedSignUp).toHaveBeenCalledWith(FIRST_NAME, EMAIL, PASSWORD);
+    expect(mockedSignIn).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's message when the first name is missing", async () => {
+    mockedSignUp.mockRejectedValue(new Error(FIRST_NAME_REQUIRED));
+    const { toggleMode, typeCredentials, pressSubmit, findByText } = await renderScreen();
 
     await toggleMode();
     await typeCredentials(EMAIL, PASSWORD);
     await pressSubmit();
 
-    expect(mockedSignUp).toHaveBeenCalledTimes(1);
-    expect(mockedSignUp).toHaveBeenCalledWith(EMAIL, PASSWORD);
-    expect(mockedSignIn).not.toHaveBeenCalled();
+    expect(await findByText(FIRST_NAME_REQUIRED)).toBeTruthy();
   });
 
   it("after signing up, tells the student to check their inbox", async () => {

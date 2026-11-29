@@ -6,6 +6,10 @@
 //
 // Supabase does the rest: it stores the password securely, sends the confirmation email,
 // and refuses to sign in anyone who hasn't clicked the link in that email yet.
+//
+// Sign-up also asks for the student's first name. It's saved with the Supabase account (as
+// "user metadata") because the student's profile row can't be created until their first
+// sign-in; that sign-in then uses it as the profile's name.
 import { authClient } from "../db/client";
 import { ensureUserRow } from "../db";
 import {
@@ -28,6 +32,23 @@ const NOT_VERIFIED = "Please verify your email before signing in";
 const BAD_LOGIN = "Invalid email or password";
 const TOO_MANY = "Too many attempts; please wait a few minutes and try again";
 const PASSWORD_TOO_LONG = "Password must be 72 characters or fewer";
+const FIRST_NAME_REQUIRED = "Please enter your first name";
+const FIRST_NAME_TOO_LONG = "First name must be 50 characters or fewer";
+const FIRST_NAME_CHARACTERS =
+  "First name can only use letters, spaces, hyphens, apostrophes, and periods";
+
+// The longest first name accepted, counted in characters as people see them (so "José" is 4)
+const MAX_FIRST_NAME_LENGTH = 50;
+
+// What a first name may contain: letters from any language (\p{L}, so é, ñ and ễ count),
+// accent marks typed as separate characters (\p{M}), plain spaces, straight and curly
+// apostrophes (O'Brien, D’Angelo), periods (J.R.) and hyphens (Jean-Luc). The `u` flag makes
+// \p{...} understand every language. Tags, quotes, digits, emoji and line breaks are refused,
+// since other students see this name.
+const FIRST_NAME_PATTERN = /^[\p{L}\p{M} '’.-]+$/u;
+
+// A first name must include at least one real letter, so "--" or ". ." don't count as names
+const HAS_LETTER = /\p{L}/u;
 
 // A Calvin address: 1 to 64 of the characters real Calvin addresses use (lowercase letters,
 // digits, and . _ + -), then exactly "@calvin.edu" at the very end. Applied after the email
@@ -78,19 +99,28 @@ type Credentials = {
  * address can never lock the real owner out.
  *
  * @param input - The request body; typed unknown because it comes straight from the request.
- *   Must be an object with a text `email` (a calvin.edu address) and a non-empty text `password`.
+ *   Must be an object with a text `email` (a calvin.edu address), a non-empty text `password`,
+ *   and a text `firstName` (see checkFirstName for the rules).
  * @returns A message telling the student to check their calvin.edu inbox
  * @throws ValidationError if the email or password is missing or not text, if the email is not
- *   a calvin.edu address (Supabase is not called), or if Supabase says the password is too weak
+ *   a calvin.edu address, if the first name is missing or breaks the name rules (in all of these
+ *   cases Supabase is not called), or if Supabase says the password is too weak
  * @throws ConflictError if a confirmed account with this email already exists
  * @throws TooManyRequestsError if Supabase's email or request rate limit has been hit
  * @throws Error for any other Supabase failure; the error handler turns it into a 500
  */
 export async function signUpStudent(input: unknown): Promise<SignUpResult> {
-  // Validate before contacting Supabase, so a rejected email never reaches it
+  // Validate before contacting Supabase, so a rejected email or name never reaches it.
+  // Email and password first, so their messages come first, as they did before first names
   const { email, password } = readCredentials(input);
+  const firstName = readFirstName(input);
 
-  const { data, error } = await authClient.auth.signUp({ email, password });
+  // The first name rides along as user metadata; signInStudent reads it back on first sign-in
+  const { data, error } = await authClient.auth.signUp({
+    email,
+    password,
+    options: { data: { first_name: firstName } },
+  });
 
   if (error) {
     throwIfRateLimited(error.code);
@@ -164,7 +194,8 @@ export async function signInStudent(input: unknown): Promise<SignInResult> {
   // 500 and no token is handed out, since the app would have no profile to show
   await ensureUserRow({
     id: data.user.id,
-    name: email.split("@")[0], // a starting name; the student can change it on their profile
+    // A starting name (the first name from sign-up); the student can change it on their profile
+    name: startingName(data.user.user_metadata, email),
     school_email: email,
     email_verified: true,
     email_verified_at: data.user.email_confirmed_at,
@@ -215,4 +246,51 @@ function readCredentials(input: unknown): Credentials {
   }
 
   return { email: normalizedEmail, password };
+}
+
+// The outcome of checking a first name: the cleaned-up name, or the message saying what's wrong
+type FirstNameCheck = { firstName: string } | { problem: string };
+
+// Checks a first name against the rules and tidies it up. Shared by sign-up (which refuses a bad
+// name) and sign-in (which re-checks the saved one before trusting it).
+// Tidying: trims the ends and squeezes runs of spaces inside to one ("Mary   Jane" -> "Mary Jane").
+// Only plain spaces are squeezed, so a line break or tab inside the name still fails the rules.
+function checkFirstName(value: unknown): FirstNameCheck {
+  if (typeof value !== "string" || value.trim() === "") {
+    return { problem: FIRST_NAME_REQUIRED };
+  }
+
+  const firstName = value.trim().replace(/ {2,}/g, " ");
+
+  // [...firstName] splits into whole characters, so an emoji or "é" counts as one, not two
+  if ([...firstName].length > MAX_FIRST_NAME_LENGTH) {
+    return { problem: FIRST_NAME_TOO_LONG };
+  }
+
+  if (!FIRST_NAME_PATTERN.test(firstName) || !HAS_LETTER.test(firstName)) {
+    return { problem: FIRST_NAME_CHARACTERS };
+  }
+
+  return { firstName };
+}
+
+// Reads the first name from a sign-up request body (already known to be an object, because
+// readCredentials checked it first) and returns it tidied up
+function readFirstName(input: unknown): string {
+  const result = checkFirstName((input as Record<string, unknown>).firstName);
+
+  if ("problem" in result) {
+    throw new ValidationError(result.problem);
+  }
+
+  return result.firstName;
+}
+
+// The name a new profile starts with: the first name saved at sign-up, if it still passes the
+// name rules. Accounts made before sign-up asked for a first name have none saved, and what's
+// saved can be changed outside our sign-up form, so anything missing or invalid falls back to
+// the part of the email before the @ (which CALVIN_EMAIL_PATTERN already keeps safe).
+function startingName(userMetadata: Record<string, unknown> | undefined, email: string): string {
+  const result = checkFirstName(userMetadata?.first_name);
+  return "firstName" in result ? result.firstName : email.split("@")[0];
 }

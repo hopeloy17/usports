@@ -12,6 +12,8 @@
 // - A student who hasn't verified their email can't sign in, so they can't use the app.
 // - The first verified sign-in creates the student's profile row (users table), so the app
 //   has a profile to show; nobody else (unverified, wrong password) gets one.
+// - Sign-up asks for a first name (letters, spaces, hyphens, apostrophes, periods; up to 50),
+//   saves it with the new account, and the first sign-in uses it as the profile's name.
 
 // Fake the Supabase clients so these tests never reach the real project.
 // authClient is the separate client the auth service uses for sign-up and sign-in. It is kept
@@ -59,12 +61,27 @@ const NOT_VERIFIED = "Please verify your email before signing in";
 const BAD_LOGIN = "Invalid email or password";
 const TOO_MANY = "Too many attempts; please wait a few minutes and try again";
 const PASSWORD_TOO_LONG = "Password must be 72 characters or fewer";
+const FIRST_NAME_REQUIRED = "Please enter your first name";
+const FIRST_NAME_TOO_LONG = "First name must be 50 characters or fewer";
+const FIRST_NAME_CHARACTERS =
+  "First name can only use letters, spaces, hyphens, apostrophes, and periods";
 
 // A valid student and their details, reused across tests
+const FIRST_NAME = "Jordan";
 const EMAIL = "jdoe12@calvin.edu";
 const PASSWORD = "correct-horse-battery";
 const USER_ID = "11111111-1111-4111-8111-111111111111";
 const ACCESS_TOKEN = "access-token-123";
+
+// A complete, valid sign-up form
+const SIGN_UP_BODY = { firstName: FIRST_NAME, email: EMAIL, password: PASSWORD };
+
+// What the server should hand Supabase for a sign-up: the email and password, plus the first
+// name saved with the account (as "user metadata"), so the first sign-in can use it as the
+// student's profile name
+function supabaseSignUp(email = EMAIL, password = PASSWORD, firstName = FIRST_NAME) {
+  return { email, password, options: { data: { first_name: firstName } } };
+}
 
 // ---------------------------------------------------------------------------
 // Fake Supabase answers. Supabase replies with { data, error } instead of throwing,
@@ -96,11 +113,17 @@ function signUpAlreadyRegistered() {
   };
 }
 
-// A successful sign-in for a student whose email has been confirmed
-function signInVerified() {
+// A successful sign-in for a student whose email has been confirmed. userMetadata is what was
+// saved with the account at sign-up; accounts made before sign-up asked for a first name have none
+function signInVerified(userMetadata: Record<string, unknown> = { first_name: FIRST_NAME }) {
   return {
     data: {
-      user: { id: USER_ID, email: EMAIL, email_confirmed_at: "2026-11-13T12:00:00Z" },
+      user: {
+        id: USER_ID,
+        email: EMAIL,
+        email_confirmed_at: "2026-11-13T12:00:00Z",
+        user_metadata: userMetadata,
+      },
       session: { access_token: ACCESS_TOKEN, refresh_token: "refresh-token-456" },
     },
     error: null,
@@ -199,30 +222,30 @@ describe("POST /api/auth/accounts", () => {
     it("creates the account and tells the student to check their inbox", async () => {
       mockedSignUp.mockResolvedValue(signUpCreated());
 
-      const response = await postSignUp({ email: EMAIL, password: PASSWORD });
+      const response = await postSignUp(SIGN_UP_BODY);
 
       expect(response.status).toBe(201);
       // Only the message comes back: no Supabase user object, id, or token
       expect(response.body).toEqual({ message: CHECK_INBOX });
     });
 
-    it("sends the email and password to Supabase exactly once", async () => {
+    it("sends the email, password and first name to Supabase exactly once", async () => {
       mockedSignUp.mockResolvedValue(signUpCreated());
 
-      await postSignUp({ email: EMAIL, password: PASSWORD });
+      await postSignUp(SIGN_UP_BODY);
 
       expect(mockedSignUp).toHaveBeenCalledTimes(1);
-      expect(mockedSignUp).toHaveBeenCalledWith({ email: EMAIL, password: PASSWORD });
+      expect(mockedSignUp).toHaveBeenCalledWith(supabaseSignUp());
     });
 
     it("trims spaces and lowercases the email before sending it to Supabase", async () => {
       mockedSignUp.mockResolvedValue(signUpCreated());
 
-      const response = await postSignUp({ email: "  JDoe12@Calvin.EDU  ", password: PASSWORD });
+      const response = await postSignUp({ ...SIGN_UP_BODY, email: "  JDoe12@Calvin.EDU  " });
 
       expect(response.status).toBe(201);
       // Stored lowercase, so "JDoe12@" and "jdoe12@" can't become two different accounts
-      expect(mockedSignUp).toHaveBeenCalledWith({ email: EMAIL, password: PASSWORD });
+      expect(mockedSignUp).toHaveBeenCalledWith(supabaseSignUp());
     });
 
     it("passes the password through unchanged", async () => {
@@ -230,9 +253,9 @@ describe("POST /api/auth/accounts", () => {
       // Spaces and capitals are a real part of a password, so nothing may trim or lowercase it
       const password = "  My Pass Word  ";
 
-      await postSignUp({ email: EMAIL, password });
+      await postSignUp({ ...SIGN_UP_BODY, password });
 
-      expect(mockedSignUp).toHaveBeenCalledWith({ email: EMAIL, password });
+      expect(mockedSignUp).toHaveBeenCalledWith(supabaseSignUp(EMAIL, password));
     });
 
     it.each([
@@ -243,10 +266,10 @@ describe("POST /api/auth/accounts", () => {
     ])("accepts %s (%s)", async (_label, email) => {
       mockedSignUp.mockResolvedValue(signUpCreated());
 
-      const response = await postSignUp({ email, password: PASSWORD });
+      const response = await postSignUp({ ...SIGN_UP_BODY, email });
 
       expect(response.status).toBe(201);
-      expect(mockedSignUp).toHaveBeenCalledWith({ email: email.toLowerCase(), password: PASSWORD });
+      expect(mockedSignUp).toHaveBeenCalledWith(supabaseSignUp(email.toLowerCase()));
     });
 
     it("accepts a retry for an address that was never confirmed", async () => {
@@ -256,10 +279,96 @@ describe("POST /api/auth/accounts", () => {
       // owner of the address could be locked out of ever signing up.
       mockedSignUp.mockResolvedValue(signUpCreated());
 
-      const response = await postSignUp({ email: EMAIL, password: PASSWORD });
+      const response = await postSignUp(SIGN_UP_BODY);
 
       expect(response.status).toBe(201);
       expect(response.body).toEqual({ message: CHECK_INBOX });
+    });
+  });
+
+  describe("first name", () => {
+    it("trims the first name and saves it with the new account", async () => {
+      mockedSignUp.mockResolvedValue(signUpCreated());
+
+      const response = await postSignUp({ ...SIGN_UP_BODY, firstName: "  Jordan  " });
+
+      expect(response.status).toBe(201);
+      expect(mockedSignUp).toHaveBeenCalledWith(supabaseSignUp(EMAIL, PASSWORD, "Jordan"));
+    });
+
+    it("squeezes runs of spaces inside the name down to one", async () => {
+      mockedSignUp.mockResolvedValue(signUpCreated());
+
+      await postSignUp({ ...SIGN_UP_BODY, firstName: "Mary    Jane" });
+
+      expect(mockedSignUp).toHaveBeenCalledWith(supabaseSignUp(EMAIL, PASSWORD, "Mary Jane"));
+    });
+
+    // Real first names come in many shapes; none of these may be turned away
+    it.each([
+      ["two words", "Mary Jane"],
+      ["a hyphen", "Jean-Luc"],
+      ["a straight apostrophe", "O'Brien"],
+      ["a curly apostrophe (what phone keyboards type)", "D’Angelo"],
+      ["accented letters", "José"],
+      ["an umlaut", "Zoë"],
+      ["Vietnamese letters", "Nguyễn"],
+      ["initials with periods", "J.R."],
+      ["exactly 50 letters", "a".repeat(50)],
+    ])("accepts a first name with %s (%s)", async (_label, firstName) => {
+      mockedSignUp.mockResolvedValue(signUpCreated());
+
+      const response = await postSignUp({ ...SIGN_UP_BODY, firstName });
+
+      expect(response.status).toBe(201);
+      expect(mockedSignUp).toHaveBeenCalledWith(supabaseSignUp(EMAIL, PASSWORD, firstName));
+    });
+
+    it.each([
+      ["no first name", { email: EMAIL, password: PASSWORD }],
+      ["an empty first name", { ...SIGN_UP_BODY, firstName: "" }],
+      ["a first name of only spaces", { ...SIGN_UP_BODY, firstName: "   " }],
+      ["a first name that is not text", { ...SIGN_UP_BODY, firstName: 42 }],
+    ])("returns 400 for %s and never calls Supabase", async (_label, body) => {
+      const response = await postSignUp(body);
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: FIRST_NAME_REQUIRED });
+      expect(mockedSignUp).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 for a first name longer than 50 characters and never calls Supabase", async () => {
+      const response = await postSignUp({ ...SIGN_UP_BODY, firstName: "a".repeat(51) });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: FIRST_NAME_TOO_LONG });
+      expect(mockedSignUp).not.toHaveBeenCalled();
+    });
+
+    // The first name is shown to other students, so anything that isn't a plain name is refused
+    it.each([
+      ["an HTML tag", "<b>Jordan</b>"],
+      ["an SQL statement", "Robert'); DROP TABLE users;--"],
+      ["digits", "Jordan2"],
+      ["an emoji", "Jordan \u{1F600}"],
+      ["a line break inside it", "Jor\ndan"],
+      ["a null byte", "Jor\u0000dan"],
+      ["no letters at all", "-- . --"],
+    ])("returns 400 for a first name with %s and never calls Supabase", async (_label, firstName) => {
+      const response = await postSignUp({ ...SIGN_UP_BODY, firstName });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: FIRST_NAME_CHARACTERS });
+      expect(mockedSignUp).not.toHaveBeenCalled();
+    });
+
+    it("checks the email and password before the first name", async () => {
+      // A form with a bad email AND no first name gets the email message, so the student
+      // fixes one thing at a time, starting with the same message as before first names existed
+      const response = await postSignUp({ email: "jdoe@gmail.com", password: PASSWORD });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: CALVIN_ONLY });
     });
   });
 
@@ -321,13 +430,10 @@ describe("POST /api/auth/accounts", () => {
     it("still accepts real Calvin address styles (dots, underscores, plus, hyphens, digits)", async () => {
       mockedSignUp.mockResolvedValue(signUpCreated());
 
-      const response = await postSignUp({ email: ADDRESS_WITH_EVERY_ALLOWED_CHARACTER, password: PASSWORD });
+      const response = await postSignUp({ ...SIGN_UP_BODY, email: ADDRESS_WITH_EVERY_ALLOWED_CHARACTER });
 
       expect(response.status).toBe(201);
-      expect(mockedSignUp).toHaveBeenCalledWith({
-        email: ADDRESS_WITH_EVERY_ALLOWED_CHARACTER,
-        password: PASSWORD,
-      });
+      expect(mockedSignUp).toHaveBeenCalledWith(supabaseSignUp(ADDRESS_WITH_EVERY_ALLOWED_CHARACTER));
     });
 
     it("rejects a password longer than 72 characters with 400 and never calls Supabase", async () => {
@@ -350,7 +456,7 @@ describe("POST /api/auth/accounts", () => {
     it("accepts a password of exactly 72 characters", async () => {
       mockedSignUp.mockResolvedValue(signUpCreated());
 
-      const response = await postSignUp({ email: EMAIL, password: "p".repeat(72) });
+      const response = await postSignUp({ ...SIGN_UP_BODY, password: "p".repeat(72) });
 
       expect(response.status).toBe(201);
       expect(mockedSignUp).toHaveBeenCalledTimes(1);
@@ -361,7 +467,7 @@ describe("POST /api/auth/accounts", () => {
     it("returns 409 when Supabase hides an existing account behind an empty identities list", async () => {
       mockedSignUp.mockResolvedValue(signUpAlreadyRegistered());
 
-      const response = await postSignUp({ email: EMAIL, password: PASSWORD });
+      const response = await postSignUp(SIGN_UP_BODY);
 
       expect(response.status).toBe(409);
       expect(response.body).toEqual({ error: ALREADY_REGISTERED });
@@ -374,7 +480,7 @@ describe("POST /api/auth/accounts", () => {
       async (code) => {
         mockedSignUp.mockResolvedValue(supabaseError(code, "User already registered", 422));
 
-        const response = await postSignUp({ email: EMAIL, password: PASSWORD });
+        const response = await postSignUp(SIGN_UP_BODY);
 
         expect(response.status).toBe(409);
         expect(response.body).toEqual({ error: ALREADY_REGISTERED });
@@ -388,7 +494,7 @@ describe("POST /api/auth/accounts", () => {
         supabaseError("weak_password", "Password should be at least 6 characters.", 422),
       );
 
-      const response = await postSignUp({ email: EMAIL, password: "abc" });
+      const response = await postSignUp({ ...SIGN_UP_BODY, password: "abc" });
 
       expect(response.status).toBe(400);
       expect(response.body).toEqual({ error: WEAK_PASSWORD });
@@ -404,7 +510,7 @@ describe("POST /api/auth/accounts", () => {
     ])("returns 429 with a clear message when Supabase reports %s (%s)", async (_label, code) => {
       mockedSignUp.mockResolvedValue(supabaseError(code, "Rate limit exceeded", 429));
 
-      const response = await postSignUp({ email: EMAIL, password: PASSWORD });
+      const response = await postSignUp(SIGN_UP_BODY);
 
       expect(response.status).toBe(429);
       expect(response.body).toEqual({ error: TOO_MANY });
@@ -418,7 +524,7 @@ describe("POST /api/auth/accounts", () => {
         supabaseError("unexpected_failure", "secret internal details", 500),
       );
 
-      const response = await postSignUp({ email: EMAIL, password: PASSWORD });
+      const response = await postSignUp(SIGN_UP_BODY);
 
       expect(response.status).toBe(500);
       expect(response.body).toEqual({ error: "Internal server error" });
@@ -428,7 +534,7 @@ describe("POST /api/auth/accounts", () => {
       silenceErrorLog();
       mockedSignUp.mockRejectedValue(new Error("fetch failed"));
 
-      const response = await postSignUp({ email: EMAIL, password: PASSWORD });
+      const response = await postSignUp(SIGN_UP_BODY);
 
       expect(response.status).toBe(500);
       expect(response.body).toEqual({ error: "Internal server error" });
@@ -460,21 +566,40 @@ describe("POST /api/auth/sessions", () => {
       expect(mockedSignIn).toHaveBeenCalledWith({ email: EMAIL, password: PASSWORD });
     });
 
-    it("creates the student's profile on sign-in, so the app has a profile to show", async () => {
-      mockedSignIn.mockResolvedValue(signInVerified());
+    it("creates the student's profile on sign-in, named with the first name from sign-up", async () => {
+      mockedSignIn.mockResolvedValue(signInVerified({ first_name: FIRST_NAME }));
 
       await postSignIn({ email: EMAIL, password: PASSWORD });
 
-      // New accounts have no users-table row until now. The name starts as the part of the
-      // email before the @; the student can change it later on their profile
+      // New accounts have no users-table row until now. The name is the first name the student
+      // typed when signing up; they can change it later on their profile
       expect(mockedEnsureUserRow).toHaveBeenCalledTimes(1);
       expect(mockedEnsureUserRow).toHaveBeenCalledWith({
         id: USER_ID,
-        name: "jdoe12",
+        name: FIRST_NAME,
         school_email: EMAIL,
         email_verified: true,
         email_verified_at: "2026-11-13T12:00:00Z",
       });
+    });
+
+    it("names accounts made before sign-up asked for a first name with the start of their email", async () => {
+      // Nothing was saved with these accounts, so fall back to the part of the email before the @
+      mockedSignIn.mockResolvedValue(signInVerified({}));
+
+      await postSignIn({ email: EMAIL, password: PASSWORD });
+
+      expect(mockedEnsureUserRow).toHaveBeenCalledWith(expect.objectContaining({ name: "jdoe12" }));
+    });
+
+    it("doesn't trust a saved first name that breaks the name rules", async () => {
+      // What's saved with an account can be changed outside our sign-up form, so it's checked
+      // again with the same rules before it becomes the name other students see
+      mockedSignIn.mockResolvedValue(signInVerified({ first_name: "<b>Jordan</b>" }));
+
+      await postSignIn({ email: EMAIL, password: PASSWORD });
+
+      expect(mockedEnsureUserRow).toHaveBeenCalledWith(expect.objectContaining({ name: "jdoe12" }));
     });
   });
 
