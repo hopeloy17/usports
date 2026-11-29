@@ -4,13 +4,14 @@ import { router } from "expo-router";
 import * as eventApi from "../../../api/events";
 import * as profileApi from "../../../api/profile";
 import { clearSession, loadSession, saveSession } from "../../../api/session";
+import * as sportsApi from "../../../api/sports";
 import { EventProvider, useEvents } from "../../../context/EventContext";
 import { ProfileProvider } from "../../../context/ProfileContext";
 import ProfileScreen from "../profile";
 
 jest.mock("../../../api/events");
 jest.mock("../../../api/profile");
-
+jest.mock("../../../api/sports");
 // Signing out navigates with router.replace; there's no real navigator in these tests, so fake
 // just that and keep the rest of expo-router (the screen's <Link>) real
 jest.mock("expo-router", () => ({
@@ -98,6 +99,22 @@ describe("ProfileScreen", () => {
         };
       },
     );
+    // Provide default sports catalog and empty user_sports rows for signed-in profile tests
+    (sportsApi.fetchSportsCatalogApi as jest.Mock).mockResolvedValue([
+      { id: 1, name: "Basketball", category: "Court", typical_team_size: 10 },
+      { id: 2, name: "Soccer", category: "Field", typical_team_size: 22 },
+    ]);
+    (sportsApi.fetchMyProfileSportsApi as jest.Mock).mockResolvedValue([]);
+    (sportsApi.saveMyProfileSportApi as jest.Mock).mockImplementation(
+      async (input: sportsApi.SaveUserSportInput) => ({
+        sportId: input.sportId,
+        sportName: input.sportId === 2 ? "Soccer" : "Basketball",
+        category: input.sportId === 2 ? "Field" : "Court",
+        skillLevel: input.skillLevel,
+        isLookingForPlayers: input.isLookingForPlayers ?? false,
+      }),
+    );
+    (sportsApi.deleteMyProfileSportApi as jest.Mock).mockResolvedValue(undefined);
   });
 
   it("renders the profile details and empty games state", async () => {
@@ -203,5 +220,66 @@ describe("ProfileScreen", () => {
     expect(loadSession()).toBeNull();
     // replace (not push) so the back button can't return to the signed-out profile
     expect(router.replace).toHaveBeenCalledWith("/sign-in");
+  });
+  // Verifies a signed-in student can add a sport with a chosen skill tier and see it in My Sports
+  it("adds a sport and skill level to the student's profile", async () => {
+    saveSession({
+      userId: "11111111-1111-1111-1111-111111111111",
+      accessToken: "token-abc",
+    });
+
+    const { findByTestId, getByTestId } = await renderWithProviders(
+      <ProfileScreen />,
+    );
+
+    // Wait for the sports catalog chip to load, then select Soccer + Advanced + Looking for players
+    const soccerChip = await findByTestId("catalog-sport-2");
+    await act(async () => fireEvent.press(soccerChip));
+    await act(async () =>
+      fireEvent.press(getByTestId("sport-skill-option-Advanced")),
+    );
+    await act(async () =>
+      fireEvent.press(getByTestId("looking-for-players-toggle")),
+    );
+    await act(async () => fireEvent.press(getByTestId("save-sport-button")));
+
+    // Confirm the API received lowercase "advanced" and the saved row appears in My Sports
+    expect(sportsApi.saveMyProfileSportApi).toHaveBeenCalledWith({
+      sportId: 2,
+      skillLevel: "advanced",
+      isLookingForPlayers: true,
+    });
+    // Verify the saved row renders the sport name, formatted skill level, and looking-for-players badge
+    const savedRow = await findByTestId("user-sport-row-2");
+    expect(savedRow).toHaveTextContent(/Soccer/);
+    expect(savedRow).toHaveTextContent(/Advanced • Looking for players/);
+  });
+
+  // Verifies a signed-in student can remove a saved sport from their profile
+  it("removes a saved sport from the student's profile", async () => {
+    saveSession({
+      userId: "11111111-1111-1111-1111-111111111111",
+      accessToken: "token-abc",
+    });
+    (sportsApi.fetchMyProfileSportsApi as jest.Mock).mockResolvedValue([
+      {
+        sportId: 1,
+        sportName: "Basketball",
+        category: "Court",
+        skillLevel: "intermediate",
+        isLookingForPlayers: false,
+      },
+    ]);
+
+    const { findByTestId, queryByTestId } = await renderWithProviders(
+      <ProfileScreen />,
+    );
+
+    // Wait for Basketball to render, then press its Remove button
+    const removeButton = await findByTestId("remove-sport-1");
+    await act(async () => fireEvent.press(removeButton));
+
+    expect(sportsApi.deleteMyProfileSportApi).toHaveBeenCalledWith(1);
+    expect(queryByTestId("user-sport-row-1")).toBeNull();
   });
 });
