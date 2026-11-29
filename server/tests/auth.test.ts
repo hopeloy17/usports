@@ -27,6 +27,8 @@ jest.mock("../src/db/client", () => ({
     auth: {
       signUp: jest.fn(),
       signInWithPassword: jest.fn(),
+      verifyOtp: jest.fn(), // checks the 6-digit code from the confirmation email
+      resend: jest.fn(), // sends a new confirmation email with a new code
     },
   },
 }));
@@ -46,6 +48,8 @@ import { ensureUserRow } from "../src/db";
 // without building Supabase's full User and Session types
 const mockedSignUp = authClient.auth.signUp as jest.Mock;
 const mockedSignIn = authClient.auth.signInWithPassword as jest.Mock;
+const mockedVerifyOtp = authClient.auth.verifyOtp as jest.Mock;
+const mockedResend = authClient.auth.resend as jest.Mock;
 // The fake profile-row writer: tests check what it was asked to save, or make it fail
 const mockedEnsureUserRow = jest.mocked(ensureUserRow);
 
@@ -65,6 +69,13 @@ const FIRST_NAME_REQUIRED = "Please enter your first name";
 const FIRST_NAME_TOO_LONG = "First name must be 50 characters or fewer";
 const FIRST_NAME_CHARACTERS =
   "First name can only use letters, spaces, hyphens, apostrophes, and periods";
+const EMAIL_REQUIRED = "Please enter your calvin.edu email";
+const CODE_REQUIRED = "Enter the 6-digit code from your email";
+const BAD_CODE = "That code is wrong or has expired. Check your newest email, or tap Resend code";
+const CODE_SENT = "We sent a new code to your calvin.edu inbox";
+
+// A 6-digit code like the one in the confirmation email
+const CODE = "123456";
 
 // A valid student and their details, reused across tests
 const FIRST_NAME = "Jordan";
@@ -148,6 +159,16 @@ function postSignUp(body?: string | object) {
 
 function postSignIn(body?: string | object) {
   const pending = request(app).post("/api/auth/sessions");
+  return body === undefined ? pending : pending.send(body);
+}
+
+function postConfirm(body?: string | object) {
+  const pending = request(app).post("/api/auth/confirmations");
+  return body === undefined ? pending : pending.send(body);
+}
+
+function postResend(body?: string | object) {
+  const pending = request(app).post("/api/auth/confirmation-emails");
   return body === undefined ? pending : pending.send(body);
 }
 
@@ -799,6 +820,167 @@ describe("POST /api/auth/sessions", () => {
 // ===========================================================================
 // CORS: the web version of the app runs on a different port, so the browser asks first
 // ===========================================================================
+// ===========================================================================
+// POST /api/auth/confirmations: confirm the account with the code from the email
+// ===========================================================================
+describe("POST /api/auth/confirmations", () => {
+  describe("right code", () => {
+    it("confirms the account and signs the student in", async () => {
+      // A right code confirms the email AND starts a session, like a sign-in
+      mockedVerifyOtp.mockResolvedValue(signInVerified());
+
+      const response = await postConfirm({ email: EMAIL, code: CODE });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ userId: USER_ID, accessToken: ACCESS_TOKEN });
+      expect(mockedVerifyOtp).toHaveBeenCalledWith({ email: EMAIL, token: CODE, type: "email" });
+    });
+
+    it("creates the student's profile, named with the first name from sign-up", async () => {
+      mockedVerifyOtp.mockResolvedValue(signInVerified({ first_name: FIRST_NAME }));
+
+      await postConfirm({ email: EMAIL, code: CODE });
+
+      expect(mockedEnsureUserRow).toHaveBeenCalledWith({
+        id: USER_ID,
+        name: FIRST_NAME,
+        school_email: EMAIL,
+        email_verified: true,
+        email_verified_at: "2026-11-13T12:00:00Z",
+      });
+    });
+
+    it("trims and lowercases the email, and ignores spaces inside the code", async () => {
+      mockedVerifyOtp.mockResolvedValue(signInVerified());
+
+      await postConfirm({ email: "  JDoe12@Calvin.EDU ", code: " 123 456 " });
+
+      expect(mockedVerifyOtp).toHaveBeenCalledWith({ email: EMAIL, token: CODE, type: "email" });
+    });
+  });
+
+  describe("wrong or expired code", () => {
+    it("returns 400 with a clear message and creates no profile", async () => {
+      // Supabase uses one error code for a wrong code and an expired one
+      mockedVerifyOtp.mockResolvedValue(
+        supabaseError("otp_expired", "Token has expired or is invalid", 403),
+      );
+
+      const response = await postConfirm({ email: EMAIL, code: CODE });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: BAD_CODE });
+      expect(mockedEnsureUserRow).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("missing or invalid input", () => {
+    it.each([
+      ["no code", { email: EMAIL }],
+      ["an empty code", { email: EMAIL, code: "" }],
+      ["a 5-digit code", { email: EMAIL, code: "12345" }],
+      ["a 7-digit code", { email: EMAIL, code: "1234567" }],
+      ["letters instead of digits", { email: EMAIL, code: "abcdef" }],
+      ["a code that is not text", { email: EMAIL, code: 123456 }],
+    ])("returns 400 for %s and never calls Supabase", async (_label, body) => {
+      const response = await postConfirm(body);
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: CODE_REQUIRED });
+      expect(mockedVerifyOtp).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 when the email is missing", async () => {
+      const response = await postConfirm({ code: CODE });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: EMAIL_REQUIRED });
+      expect(mockedVerifyOtp).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 for a non-Calvin email and never calls Supabase", async () => {
+      const response = await postConfirm({ email: "jdoe@gmail.com", code: CODE });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: CALVIN_ONLY });
+      expect(mockedVerifyOtp).not.toHaveBeenCalled();
+    });
+  });
+
+  it("returns 429 when Supabase reports too many attempts", async () => {
+    mockedVerifyOtp.mockResolvedValue(supabaseError("over_request_rate_limit", "Rate limit", 429));
+
+    const response = await postConfirm({ email: EMAIL, code: CODE });
+
+    expect(response.status).toBe(429);
+    expect(response.body).toEqual({ error: TOO_MANY });
+  });
+
+  it("returns 500 without leaking Supabase's message for an unexpected error", async () => {
+    silenceErrorLog();
+    mockedVerifyOtp.mockResolvedValue(supabaseError("unexpected_failure", "secret details", 500));
+
+    const response = await postConfirm({ email: EMAIL, code: CODE });
+
+    expect(response.status).toBe(500);
+    expect(response.body).toEqual({ error: "Internal server error" });
+  });
+});
+
+// ===========================================================================
+// POST /api/auth/confirmation-emails: send a new confirmation email (Resend code)
+// ===========================================================================
+describe("POST /api/auth/confirmation-emails", () => {
+  it("asks Supabase to send a new code and tells the student", async () => {
+    mockedResend.mockResolvedValue({ data: {}, error: null });
+
+    const response = await postResend({ email: "  JDoe12@Calvin.EDU " });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ message: CODE_SENT });
+    expect(mockedResend).toHaveBeenCalledWith({ type: "signup", email: EMAIL });
+  });
+
+  it("returns 400 when the email is missing", async () => {
+    const response = await postResend({});
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({ error: EMAIL_REQUIRED });
+    expect(mockedResend).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for a non-Calvin email and never calls Supabase", async () => {
+    const response = await postResend({ email: "jdoe@gmail.com" });
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({ error: CALVIN_ONLY });
+    expect(mockedResend).not.toHaveBeenCalled();
+  });
+
+  it.each(["over_email_send_rate_limit", "over_request_rate_limit"])(
+    "returns 429 with the try-again message when Supabase reports %s",
+    async (code) => {
+      // Supabase waits about a minute between emails to the same address
+      mockedResend.mockResolvedValue(supabaseError(code, "Rate limit", 429));
+
+      const response = await postResend({ email: EMAIL });
+
+      expect(response.status).toBe(429);
+      expect(response.body).toEqual({ error: TOO_MANY });
+    },
+  );
+
+  it("returns 500 without leaking Supabase's message for an unexpected error", async () => {
+    silenceErrorLog();
+    mockedResend.mockResolvedValue(supabaseError("unexpected_failure", "secret details", 500));
+
+    const response = await postResend({ email: EMAIL });
+
+    expect(response.status).toBe(500);
+    expect(response.body).toEqual({ error: "Internal server error" });
+  });
+});
+
 describe("CORS for /api/auth", () => {
   it("answers the browser's preflight for sign-up and allows POST with a JSON body", async () => {
     const response = await request(app)

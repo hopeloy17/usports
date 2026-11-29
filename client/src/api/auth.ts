@@ -5,6 +5,7 @@
 // verified email, already-registered, and so on. So the app sends exactly what the student
 // typed and, when something's wrong, passes the server's message straight to the screen.
 import { API_BASE_URL } from "./events";
+import { ApiError } from "./errors";
 
 // Shown when the request never reaches the server (no connection, or the server isn't running)
 export const NETWORK_ERROR =
@@ -51,6 +52,33 @@ export async function signIn(email: string, password: string): Promise<SignInRes
   return (await postJson("/api/auth/sessions", { email, password })) as SignInResult;
 }
 
+/**
+ * Confirms a new account with the 6-digit code from the confirmation email. A right code also
+ * signs the student in, so the app can go straight to the feed.
+ *
+ * @param email - The email the account was created with, exactly as typed
+ * @param code - The code exactly as typed (the server ignores spaces inside it)
+ * @returns The student's user id and an access token, like signIn
+ * @throws ApiError with the server's message for a wrong or expired code, a malformed code or
+ *   email, or too many attempts; NETWORK_ERROR if the server can't be reached
+ */
+export async function confirmSignUp(email: string, code: string): Promise<SignInResult> {
+  return (await postJson("/api/auth/confirmations", { email, code })) as SignInResult;
+}
+
+/**
+ * Asks the server to send a new confirmation email with a new code ("Resend code").
+ *
+ * @param email - The email the account was created with, exactly as typed
+ * @returns The server's message saying a new code is on its way
+ * @throws ApiError with the server's message when asked again too soon (about a minute between
+ *   emails) or for a non-Calvin email; NETWORK_ERROR if the server can't be reached
+ */
+export async function resendCode(email: string): Promise<string> {
+  const body = (await postJson("/api/auth/confirmation-emails", { email })) as { message: string };
+  return body.message;
+}
+
 // Sends the given fields as JSON to a server path and returns the parsed reply.
 // Shared by signUp and signIn because the request and error handling are identical.
 async function postJson(path: string, fields: Record<string, string>): Promise<unknown> {
@@ -71,8 +99,12 @@ async function postJson(path: string, fields: Record<string, string>): Promise<u
   const body = await response.json().catch(() => null);
 
   if (!response.ok) {
-    // The server always sends { error: "..." } for problems; show that message as-is
-    throw new Error(body?.error ?? `Something went wrong (${response.status}). Please try again.`);
+    // The server always sends { error: "..." } for problems; show that message as-is. The status
+    // goes along too, so a screen can react to one kind of failure (e.g. 403 = not confirmed yet)
+    throw new ApiError(
+      body?.error ?? `Something went wrong (${response.status}). Please try again.`,
+      response.status,
+    );
   }
 
   return body;

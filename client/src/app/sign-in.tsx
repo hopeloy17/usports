@@ -11,7 +11,8 @@ import {
 import { StatusBar } from "expo-status-bar";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { signIn, signUp } from "../api/auth";
+import { confirmSignUp, resendCode, signIn, signUp } from "../api/auth";
+import { ApiError } from "../api/errors";
 import { useProfile } from "../context/ProfileContext";
 import { colors } from "../styles/common";
 
@@ -21,17 +22,19 @@ import { faEye, faEyeSlash } from "@fortawesome/free-solid-svg-icons";
 
 // The app opens on this screen (see app/index.tsx). A student either:
 // - signs in with a verified calvin.edu email and goes to the games feed, or
-// - creates an account, and is told to confirm it from their inbox before signing in.
+// - creates an account, then types the 6-digit code from the confirmation email, which
+//   confirms the account and signs them straight in.
+// A student who tries to sign in before confirming is taken to that same code step.
 // The server does all the checking; this screen shows its messages word for word.
 //
 // Layout ("Game Day" design, Figma file "ussports"): a maroon hero with court lines, the
 // USports mark on top; the form sits on a white bottom sheet
 
-// The two things this screen can do
-type Mode = "signIn" | "signUp";
+// The three steps this screen can show: sign in, create an account, or type the emailed code
+type Mode = "signIn" | "signUp" | "confirm";
 
 // Which text field has focus (drives the maroon focus ring), or null for none
-type Field = "firstName" | "email" | "password" | null;
+type Field = "firstName" | "email" | "password" | "code" | null;
 
 // Wording that changes with the mode, kept side by side so the two modes are easy to compare
 const MODE_TEXT = {
@@ -51,10 +54,22 @@ const MODE_TEXT = {
     togglePrompt: "Already have an account?",
     toggleLink: "Sign in",
   },
+  confirm: {
+    title: "Enter your code",
+    subtitle: "", // built from the email instead (see `subtitle` below)
+    submit: "Confirm",
+    submitting: "Confirming...",
+    togglePrompt: "Already confirmed?",
+    toggleLink: "Sign in",
+  },
 } as const;
 
 // Shown under the "check your inbox" message after a successful sign-up
-const AFTER_SIGN_UP_HINT = "Once you've clicked the link in that email, sign in below.";
+const AFTER_SIGN_UP_HINT = "Type the 6-digit code from that email below.";
+
+// Shown when someone signs in before confirming their account (the server answers 403)
+const NEEDS_CODE =
+  "Your account isn't confirmed yet. Type the code from your email below, or tap Resend code.";
 
 // The server's password rule (supabase/config.toml: minimum_password_length = 6).
 // Shown up front in create-account mode so nobody learns it from an error.
@@ -66,6 +81,7 @@ export default function SignInScreen() {
   const [firstName, setFirstName] = useState(""); // only asked for when creating an account
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState(""); // the 6-digit code, at the confirm step
 
   // Password starts hidden; the Show/Hide button flips it
   const [showPassword, setShowPassword] = useState(false);
@@ -94,6 +110,8 @@ export default function SignInScreen() {
   const insets = useSafeAreaInsets();
 
   const text = MODE_TEXT[mode];
+  // The code step says which inbox to check, so a typo in the email is easy to spot
+  const subtitle = mode === "confirm" ? `We sent a 6-digit code to ${email.trim()}.` : text.subtitle;
 
   // Sends the form to the server and shows the outcome
   const handleSubmit = async () => {
@@ -112,23 +130,55 @@ export default function SignInScreen() {
         setSignedInUser(signedIn);
         // replace (not push) so the back button can't return to this screen
         router.replace("/(tabs)");
-      } else {
+      } else if (mode === "signUp") {
         const message = await signUp(firstName, email, password);
         // The account can't be used until the email is confirmed, so don't go to the feed:
-        // switch to sign-in, keep the email ready, and clear the password field
-        setNotice(message);
-        setMode("signIn");
+        // go to the code step (the email stays, since that's where the code was sent)
+        setNotice(`${message}\n${AFTER_SIGN_UP_HINT}`);
+        setMode("confirm");
         setPassword("");
+        setCode("");
+      } else {
+        // A right code confirms the account AND signs the student in, so open the feed
+        const confirmed = await confirmSignUp(email, code);
+        setSignedInUser(confirmed);
+        router.replace("/(tabs)");
       }
     } catch (err) {
-      // The API functions throw the server's own message (e.g. "Please verify your email...")
+      // Signing in before confirming (403): take them to the code step instead of a dead end
+      if (mode === "signIn" && err instanceof ApiError && err.status === 403) {
+        setMode("confirm");
+        setCode("");
+        setNotice(NEEDS_CODE);
+        return; // `finally` still runs
+      }
+      // The API functions throw the server's own message (e.g. "That code is wrong...")
       setErrorMessage(err instanceof Error ? err.message : "Something went wrong. Please try again.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Switches between "Sign in" and "Create account"; old messages no longer apply
+  // "Resend code": asks the server for a new confirmation email, then says so
+  const handleResend = async () => {
+    if (isSubmitting) return;
+
+    setErrorMessage(null);
+    setNotice(null);
+    setIsSubmitting(true);
+
+    try {
+      setNotice(await resendCode(email));
+    } catch (err) {
+      // e.g. "Too many attempts..." when asked again within about a minute
+      setErrorMessage(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // The link under the button: sign in <-> create account, and from the code step back to
+  // sign in. Old messages no longer apply
   const toggleMode = () => {
     setMode(mode === "signIn" ? "signUp" : "signIn");
     setErrorMessage(null);
@@ -180,7 +230,7 @@ export default function SignInScreen() {
             <Text style={styles.title} accessibilityRole="header">
               {text.title}
             </Text>
-            <Text style={styles.subtitle}>{text.subtitle}</Text>
+            <Text style={styles.subtitle}>{subtitle}</Text>
           </View>
 
           <View style={styles.form}>
@@ -212,6 +262,35 @@ export default function SignInScreen() {
               </View>
             )}
 
+            {/* Code step: just the code. The email it was sent to is in the subtitle above.
+                Number keypad; "one-time code" lets the phone offer the code from the email */}
+            {mode === "confirm" && (
+              <View style={styles.field}>
+                <Text style={styles.label}>Confirmation code</Text>
+                <TextInput
+                  testID="auth-code"
+                  accessibilityLabel="Confirmation code"
+                  style={[styles.input, focusedField === "code" && styles.inputFocused]}
+                  value={code}
+                  onChangeText={setCode}
+                  placeholder="123456"
+                  placeholderTextColor={colors.textMuted}
+                  keyboardType="number-pad"
+                  autoComplete="one-time-code"
+                  textContentType="oneTimeCode"
+                  maxLength={6}
+                  returnKeyType="go"
+                  // Pressing "go" on the keyboard confirms, like pressing the button
+                  onSubmitEditing={handleSubmit}
+                  onFocus={() => setFocusedField("code")}
+                  onBlur={() => setFocusedField(null)}
+                />
+              </View>
+            )}
+
+            {/* Email and password: for signing in and creating an account, not the code step */}
+            {mode !== "confirm" && (
+            <>
             {/* Email: email keyboard, no auto-capitalizing or autocorrecting the address */}
             <View style={styles.field}>
               <Text style={styles.label}>Calvin email</Text>
@@ -279,6 +358,8 @@ export default function SignInScreen() {
               {/* The password rule, visible before typing; only when creating an account */}
               {mode === "signUp" && <Text style={styles.helperText}>{PASSWORD_RULE}</Text>}
             </View>
+            </>
+            )}
 
             {/* Form-level messages sit just above the button. Words + icon, never color alone,
                 and announced to screen readers (NFR-5) */}
@@ -304,8 +385,6 @@ export default function SignInScreen() {
                   style={[styles.messageText, { color: colors.successText }]}
                 >
                   {notice}
-                  {"\n"}
-                  {AFTER_SIGN_UP_HINT}
                 </Text>
               </View>
             )}
@@ -327,6 +406,19 @@ export default function SignInScreen() {
               {isSubmitting && <ActivityIndicator color="white" />}
               <Text style={styles.buttonText}>{isSubmitting ? text.submitting : text.submit}</Text>
             </Pressable>
+
+            {/* Code step only: ask for a new email, in case the first one never came or expired */}
+            {mode === "confirm" && (
+              <Pressable
+                testID="auth-resend"
+                accessibilityRole="button"
+                style={[styles.toggle, isSubmitting && styles.toggleBusy]}
+                onPress={handleResend}
+                disabled={isSubmitting}
+              >
+                <Text style={styles.linkText}>Resend code</Text>
+              </Pressable>
+            )}
 
             {/* Mode switch: quiet prompt + maroon link, with a 44pt-tall tap area */}
             <Pressable
