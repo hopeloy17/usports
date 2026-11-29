@@ -5,7 +5,13 @@
 // verified email, etc.), so the app's job is to send what the student typed and pass the
 // server's exact error message back to the screen, where the student can read it.
 import { API_BASE_URL } from "../events";
-import { NETWORK_ERROR, signIn, signUp } from "../auth";
+import { NETWORK_ERROR, confirmSignUp, resendCode, signIn, signUp } from "../auth";
+import { ApiError } from "../errors";
+
+// The 6-digit code from the confirmation email, and the server's messages about it
+const CODE = "123456";
+const BAD_CODE = "That code is wrong or has expired. Check your newest email, or tap Resend code";
+const CODE_SENT = "We sent a new code to your calvin.edu inbox";
 
 // A valid student, reused across tests
 const FIRST_NAME = "Jordan";
@@ -130,6 +136,70 @@ describe("auth API client", () => {
         "Something went wrong (502). Please try again.",
       );
     });
+  });
+
+  // =========================================================================
+  // confirmSignUp -> POST /api/auth/confirmations
+  // =========================================================================
+  describe("confirmSignUp", () => {
+    it("posts the email and code as JSON to /api/auth/confirmations", async () => {
+      mockServerReply(200, { userId: USER_ID, accessToken: "token" });
+
+      await confirmSignUp(EMAIL, CODE);
+
+      expect(globalThis.fetch).toHaveBeenCalledWith(`${API_BASE_URL}/api/auth/confirmations`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: EMAIL, code: CODE }),
+      });
+    });
+
+    it("returns the user id and access token, since a right code also signs the student in", async () => {
+      mockServerReply(200, { userId: USER_ID, accessToken: "token" });
+
+      await expect(confirmSignUp(EMAIL, CODE)).resolves.toEqual({ userId: USER_ID, accessToken: "token" });
+    });
+
+    it("throws the server's message for a wrong or expired code", async () => {
+      mockServerReply(400, { error: BAD_CODE });
+
+      await expect(confirmSignUp(EMAIL, "000000")).rejects.toThrow(BAD_CODE);
+    });
+  });
+
+  // =========================================================================
+  // resendCode -> POST /api/auth/confirmation-emails
+  // =========================================================================
+  describe("resendCode", () => {
+    it("posts the email as JSON to /api/auth/confirmation-emails and returns the server's message", async () => {
+      mockServerReply(200, { message: CODE_SENT });
+
+      await expect(resendCode(EMAIL)).resolves.toBe(CODE_SENT);
+      expect(globalThis.fetch).toHaveBeenCalledWith(`${API_BASE_URL}/api/auth/confirmation-emails`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: EMAIL }),
+      });
+    });
+
+    it("throws the server's message when resending too soon", async () => {
+      mockServerReply(429, { error: TOO_MANY });
+
+      await expect(resendCode(EMAIL)).rejects.toThrow(TOO_MANY);
+    });
+  });
+
+  // =========================================================================
+  // Errors carry the HTTP status, so screens can react to a specific failure
+  // =========================================================================
+  it("throws an ApiError that carries the server's status code", async () => {
+    mockServerReply(403, { error: NOT_VERIFIED });
+
+    const error = await signIn(EMAIL, PASSWORD).catch((thrown) => thrown);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(403);
+    expect(error.message).toBe(NOT_VERIFIED);
   });
 
   // =========================================================================

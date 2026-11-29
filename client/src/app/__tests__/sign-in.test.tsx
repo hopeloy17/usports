@@ -11,6 +11,7 @@ import { router } from "expo-router";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as authApi from "../../api/auth";
 import type { SignInResult } from "../../api/auth";
+import { ApiError } from "../../api/errors";
 import SignInScreen from "../sign-in";
 
 // Fake the API so these tests never make real network calls; each test picks the answer
@@ -34,6 +35,8 @@ jest.mock("../../context/ProfileContext", () => ({
 
 const mockedSignIn = jest.mocked(authApi.signIn);
 const mockedSignUp = jest.mocked(authApi.signUp);
+const mockedConfirm = jest.mocked(authApi.confirmSignUp);
+const mockedResend = jest.mocked(authApi.resendCode);
 const mockedReplace = jest.mocked(router.replace);
 
 // A valid student, reused across tests
@@ -49,6 +52,15 @@ const TOO_MANY = "Too many attempts; please wait a few minutes and try again";
 const NOT_VERIFIED = "Please verify your email before signing in";
 const BAD_LOGIN = "Invalid email or password";
 const FIRST_NAME_REQUIRED = "Please enter your first name";
+const BAD_CODE = "That code is wrong or has expired. Check your newest email, or tap Resend code";
+const CODE_SENT = "We sent a new code to your calvin.edu inbox";
+
+// The 6-digit code from the confirmation email
+const CODE = "123456";
+
+// The screen's own message when an unconfirmed student tries to sign in
+const NEEDS_CODE =
+  "Your account isn't confirmed yet. Type the code from your email below, or tap Resend code.";
 
 // The screen's own wording for each mode (heading + one line on why)
 const SIGN_IN_SUBTITLE = "Use your Calvin email to find pickup games.";
@@ -306,14 +318,18 @@ describe("SignInScreen: signing in", () => {
     expect(mockSetSignedInUser).not.toHaveBeenCalled();
   });
 
-  it("blocks an unverified student: shows the verify message and stays on this screen", async () => {
-    mockedSignIn.mockRejectedValue(new Error(NOT_VERIFIED));
-    const { typeCredentials, pressSubmit, findByText } = await renderScreen();
+  it("takes an unconfirmed student to the code step instead of the feed", async () => {
+    // The server answers 403 for an account whose email isn't confirmed yet
+    mockedSignIn.mockRejectedValue(new ApiError(NOT_VERIFIED, 403));
+    const { typeCredentials, pressSubmit, findByText, getByTestId, getByLabelText } =
+      await renderScreen();
 
     await typeCredentials(EMAIL, PASSWORD);
     await pressSubmit();
 
-    expect(await findByText(NOT_VERIFIED)).toBeTruthy();
+    expect(await findByText(NEEDS_CODE)).toBeTruthy();
+    expect(getByLabelText("Confirmation code")).toBeTruthy();
+    expect(getByTestId("auth-submit")).toHaveTextContent("Confirm");
     expect(mockedReplace).not.toHaveBeenCalled();
   });
 
@@ -515,9 +531,9 @@ describe("SignInScreen: creating an account", () => {
     expect(notice.props.accessibilityRole).toBe("alert");
   });
 
-  it("after signing up, switches back to sign-in with the email kept and the password cleared", async () => {
+  it("after signing up, asks for the code from the email and says where it was sent", async () => {
     mockedSignUp.mockResolvedValue(CHECK_INBOX);
-    const { toggleMode, typeCredentials, pressSubmit, findByTestId, getByLabelText, getByTestId } =
+    const { toggleMode, typeCredentials, pressSubmit, findByTestId, getByLabelText, getByTestId, getByText } =
       await renderScreen();
 
     await toggleMode();
@@ -525,10 +541,10 @@ describe("SignInScreen: creating an account", () => {
     await pressSubmit();
     await findByTestId("auth-notice");
 
-    // Ready to sign in as soon as they've clicked the link in the email
-    expect(getByTestId("auth-submit")).toHaveTextContent("Sign in");
-    expect(getByLabelText("Calvin email").props.value).toBe(EMAIL);
-    expect(getByLabelText("Password").props.value).toBe("");
+    expect(getByText("Enter your code")).toBeTruthy();
+    expect(getByText(`We sent a 6-digit code to ${EMAIL}.`)).toBeTruthy();
+    expect(getByLabelText("Confirmation code")).toBeTruthy();
+    expect(getByTestId("auth-submit")).toHaveTextContent("Confirm");
   });
 
   it("doesn't switch students after signing up (they haven't signed in yet)", async () => {
@@ -638,5 +654,91 @@ describe("SignInScreen: creating an account", () => {
     expect(getByText(SIGN_IN_SUBTITLE)).toBeTruthy();
     expect(getByTestId("auth-submit")).toHaveTextContent("Sign in");
     expect(getByTestId("auth-toggle-mode")).toHaveTextContent("New to USports? Create an account");
+  });
+});
+
+// ===========================================================================
+// The code step: typing the 6-digit code from the confirmation email
+// ===========================================================================
+describe("SignInScreen: confirming with the code", () => {
+  // Creates an account (the server's answer is faked) so the screen is at the code step
+  async function renderAtCodeStep() {
+    mockedSignUp.mockResolvedValue(CHECK_INBOX);
+    const screen = await renderScreen();
+    await screen.toggleMode();
+    await screen.typeFirstName(FIRST_NAME);
+    await screen.typeCredentials(EMAIL, PASSWORD);
+    await screen.pressSubmit();
+    await screen.findByLabelText("Confirmation code");
+
+    const typeCode = async (code: string) => {
+      await fireEvent.changeText(screen.getByLabelText("Confirmation code"), code);
+    };
+    return { ...screen, typeCode };
+  }
+
+  it("sets up the code field so the phone can fill in the code from the email", async () => {
+    const { getByLabelText } = await renderAtCodeStep();
+    const field = getByLabelText("Confirmation code");
+
+    // Number keypad, and "one-time code" lets iOS and Android offer the code from the email
+    expect(field.props.keyboardType).toBe("number-pad");
+    expect(field.props.autoComplete).toBe("one-time-code");
+    expect(field.props.textContentType).toBe("oneTimeCode");
+    expect(field.props.maxLength).toBe(6);
+  });
+
+  it("sends the email and code, then opens the feed signed in", async () => {
+    const confirmed: SignInResult = { userId: "user-1", accessToken: "token" };
+    mockedConfirm.mockResolvedValue(confirmed);
+    const { typeCode, pressSubmit } = await renderAtCodeStep();
+
+    await typeCode(CODE);
+    await pressSubmit();
+
+    expect(mockedConfirm).toHaveBeenCalledWith(EMAIL, CODE);
+    // A right code signs the student in, so there's no separate sign-in step
+    expect(mockSetSignedInUser).toHaveBeenCalledWith(confirmed);
+    expect(mockedReplace).toHaveBeenCalledWith("/(tabs)");
+  });
+
+  it("shows the server's message for a wrong or expired code and stays on the code step", async () => {
+    mockedConfirm.mockRejectedValue(new ApiError(BAD_CODE, 400));
+    const { typeCode, pressSubmit, findByText, getByTestId } = await renderAtCodeStep();
+
+    await typeCode("000000");
+    await pressSubmit();
+
+    expect(await findByText(BAD_CODE)).toBeTruthy();
+    expect(getByTestId("auth-submit")).toHaveTextContent("Confirm");
+    expect(mockedReplace).not.toHaveBeenCalled();
+  });
+
+  it("has a Resend code button that asks for a new email and says so", async () => {
+    mockedResend.mockResolvedValue(CODE_SENT);
+    const { getByTestId, findByTestId } = await renderAtCodeStep();
+
+    await fireEvent.press(getByTestId("auth-resend"));
+
+    expect(mockedResend).toHaveBeenCalledWith(EMAIL);
+    expect(await findByTestId("auth-notice")).toHaveTextContent(CODE_SENT);
+  });
+
+  it("shows the server's try-again message when resending too soon", async () => {
+    mockedResend.mockRejectedValue(new ApiError(TOO_MANY, 429));
+    const { getByTestId, findByText } = await renderAtCodeStep();
+
+    await fireEvent.press(getByTestId("auth-resend"));
+
+    expect(await findByText(TOO_MANY)).toBeTruthy();
+  });
+
+  it("can go back to signing in from the code step", async () => {
+    const { toggleMode, getByTestId, queryByLabelText } = await renderAtCodeStep();
+
+    await toggleMode();
+
+    expect(getByTestId("auth-submit")).toHaveTextContent("Sign in");
+    expect(queryByLabelText("Confirmation code")).toBeNull();
   });
 });
