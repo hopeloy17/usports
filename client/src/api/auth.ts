@@ -79,8 +79,41 @@ export async function resendCode(email: string): Promise<string> {
   return body.message;
 }
 
+/**
+ * "Forgot password?": asks the server to email a 6-digit reset code. Also used for the reset
+ * step's "Resend code" button.
+ *
+ * @param email - The account's email, exactly as typed
+ * @returns The server's message (the same whether or not the email has an account)
+ * @throws ApiError with the server's message for a non-Calvin email or when asked again too soon;
+ *   NETWORK_ERROR if the server can't be reached
+ */
+export async function requestPasswordReset(email: string): Promise<string> {
+  const body = (await postJson("/api/auth/password-reset-emails", { email })) as { message: string };
+  return body.message;
+}
+
+/**
+ * Finishes "Forgot password?": sends the code from the reset email and the new password. On
+ * success the server saves the password and signs the student in, so the app can open the feed.
+ *
+ * @param email - The account's email, exactly as typed
+ * @param code - The code exactly as typed (the server ignores spaces inside it)
+ * @param newPassword - The new password exactly as typed (the server checks the password rules)
+ * @returns The student's user id and an access token, like signIn
+ * @throws ApiError with the server's message for a wrong or expired code, a new password that
+ *   breaks the rules, or too many attempts; NETWORK_ERROR if the server can't be reached
+ */
+export async function resetPassword(
+  email: string,
+  code: string,
+  newPassword: string,
+): Promise<SignInResult> {
+  return (await postJson("/api/auth/password-resets", { email, code, newPassword })) as SignInResult;
+}
+
 // Sends the given fields as JSON to a server path and returns the parsed reply.
-// Shared by signUp and signIn because the request and error handling are identical.
+// Shared by every function above because the request and error handling are identical.
 async function postJson(path: string, fields: Record<string, string>): Promise<unknown> {
   let response: Response;
 

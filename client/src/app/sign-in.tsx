@@ -11,9 +11,17 @@ import {
 import { StatusBar } from "expo-status-bar";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { confirmSignUp, resendCode, signIn, signUp } from "../api/auth";
+import {
+  confirmSignUp,
+  requestPasswordReset,
+  resendCode,
+  resetPassword,
+  signIn,
+  signUp,
+} from "../api/auth";
 import { ApiError } from "../api/errors";
 import { uploadProfilePhotoApi } from "../api/profile";
+import PasswordChecklist, { PASSWORD_HINT } from "../components/PasswordChecklist";
 import { useProfile } from "../context/ProfileContext";
 import PhotoPickerField from "../components/PhotoPickerField";
 import { colors } from "../styles/common";
@@ -28,13 +36,16 @@ import { faEye, faEyeSlash } from "@fortawesome/free-solid-svg-icons";
 // - creates an account, then types the 6-digit code from the confirmation email, which
 //   confirms the account and signs them straight in.
 // A student who tries to sign in before confirming is taken to that same code step.
+// "Forgot password?" works the same way: email a code, then type it with a new password, which
+// signs the student straight in. New passwords show a live checklist of the password rules.
 // The server does all the checking; this screen shows its messages word for word.
 //
 // Layout ("Game Day" design, Figma file "ussports"): a maroon hero with court lines, the
 // USports mark on top; the form sits on a white bottom sheet
 
-// The three steps this screen can show: sign in, create an account, or type the emailed code
-type Mode = "signIn" | "signUp" | "confirm";
+// The steps this screen can show: sign in, create an account, type the emailed confirmation
+// code, ask for a forgot-password code ("forgot"), or type that code with a new password ("reset")
+type Mode = "signIn" | "signUp" | "confirm" | "forgot" | "reset";
 
 // Which text field has focus (drives the maroon focus ring), or null for none
 type Field = "firstName" | "email" | "password" | "code" | null;
@@ -65,18 +76,34 @@ const MODE_TEXT = {
     togglePrompt: "Already confirmed?",
     toggleLink: "Sign in",
   },
+  forgot: {
+    title: "Reset your password",
+    subtitle: "Enter your Calvin email and we'll send you a 6-digit code.",
+    submit: "Send code",
+    submitting: "Sending...",
+    togglePrompt: "Remembered it?",
+    toggleLink: "Sign in",
+  },
+  reset: {
+    title: "Choose a new password",
+    subtitle: "", // built from the email instead (see `subtitle` below)
+    submit: "Save new password",
+    submitting: "Saving...",
+    togglePrompt: "Remembered it?",
+    toggleLink: "Sign in",
+  },
 } as const;
 
 // Shown under the "check your inbox" message after a successful sign-up
 const AFTER_SIGN_UP_HINT = "Type the 6-digit code from that email below.";
 
+// Added after every "we sent you an email" message. Calvin's email can take a minute to deliver
+// (it scans mail from new senders), and tapping Resend early would cancel the code on its way
+const SLOW_EMAIL_HINT = "It can take a minute or two to arrive. Check your Junk folder too.";
+
 // Shown when someone signs in before confirming their account (the server answers 403)
 const NEEDS_CODE =
   "Your account isn't confirmed yet. Type the code from your email below, or tap Resend code.";
-
-// The server's password rule (supabase/config.toml: minimum_password_length = 6).
-// Shown up front in create-account mode so nobody learns it from an error.
-const PASSWORD_RULE = "Use at least 6 characters.";
 
 // Uploads the photo chosen while creating the account, using the brand-new sign-in token.
 // A failed upload never blocks signing in: the account is confirmed, and the student can add
@@ -126,8 +153,20 @@ export default function SignInScreen() {
   const insets = useSafeAreaInsets();
 
   const text = MODE_TEXT[mode];
-  // The code step says which inbox to check, so a typo in the email is easy to spot
-  const subtitle = mode === "confirm" ? `We sent a 6-digit code to ${email.trim()}.` : text.subtitle;
+  // The code steps say which inbox to check, so a typo in the email is easy to spot
+  const subtitle =
+    mode === "confirm"
+      ? `We sent a 6-digit code to ${email.trim()}.`
+      : mode === "reset"
+        ? `Type the code we sent to ${email.trim()} and choose a new password.`
+        : text.subtitle;
+
+  // Which fields each step shows. The code steps don't ask for the email again (it's in the subtitle)
+  const asksEmail = mode === "signIn" || mode === "signUp" || mode === "forgot";
+  const asksPassword = mode === "signIn" || mode === "signUp" || mode === "reset";
+  const asksCode = mode === "confirm" || mode === "reset";
+  // Creating an account and resetting both choose a NEW password: rules checklist + autofill hint
+  const isNewPassword = mode === "signUp" || mode === "reset";
 
   // Sends the form to the server and shows the outcome
   const handleSubmit = async () => {
@@ -150,11 +189,11 @@ export default function SignInScreen() {
         const message = await signUp(firstName, email, password);
         // The account can't be used until the email is confirmed, so don't go to the feed:
         // go to the code step (the email stays, since that's where the code was sent)
-        setNotice(`${message}\n${AFTER_SIGN_UP_HINT}`);
+        setNotice(`${message}\n${AFTER_SIGN_UP_HINT} ${SLOW_EMAIL_HINT}`);
         setMode("confirm");
         setPassword("");
         setCode("");
-      } else {
+      } else if (mode === "confirm") {
         // A right code confirms the account AND signs the student in, so open the feed
         const confirmed = await confirmSignUp(email, code);
         // Save the photo they chose while creating the account. Done BEFORE switching the app
@@ -163,6 +202,17 @@ export default function SignInScreen() {
           await savePhotoFromSignUp(photo, confirmed.accessToken);
         }
         setSignedInUser(confirmed);
+        router.replace("/(tabs)");
+      } else if (mode === "forgot") {
+        // Code sent: go to the reset step (the email stays, since that's where the code went)
+        setNotice(`${await requestPasswordReset(email)}\n${SLOW_EMAIL_HINT}`);
+        setMode("reset");
+        setCode("");
+        setPassword("");
+      } else {
+        // Right code + a good new password: the server saves it and signs the student in
+        const signedIn = await resetPassword(email, code, password);
+        setSignedInUser(signedIn);
         router.replace("/(tabs)");
       }
     } catch (err) {
@@ -180,7 +230,8 @@ export default function SignInScreen() {
     }
   };
 
-  // "Resend code": asks the server for a new confirmation email, then says so
+  // "Resend code": asks the server for a new email (a reset email at the reset step, otherwise a
+  // confirmation email), then says so
   const handleResend = async () => {
     if (isSubmitting) return;
 
@@ -189,7 +240,8 @@ export default function SignInScreen() {
     setIsSubmitting(true);
 
     try {
-      setNotice(await resendCode(email));
+      const message = await (mode === "reset" ? requestPasswordReset(email) : resendCode(email));
+      setNotice(`${message}\n${SLOW_EMAIL_HINT}`);
     } catch (err) {
       // e.g. "Too many attempts..." when asked again within about a minute
       setErrorMessage(err instanceof Error ? err.message : "Something went wrong. Please try again.");
@@ -202,6 +254,15 @@ export default function SignInScreen() {
   // sign in. Old messages no longer apply
   const toggleMode = () => {
     setMode(mode === "signIn" ? "signUp" : "signIn");
+    setErrorMessage(null);
+    setNotice(null);
+  };
+
+  // "Forgot password?" under the password field: go to the step that emails a reset code.
+  // The email stays filled in; the old password is cleared, since it didn't work
+  const openForgotPassword = () => {
+    setMode("forgot");
+    setPassword("");
     setErrorMessage(null);
     setNotice(null);
   };
@@ -289,14 +350,15 @@ export default function SignInScreen() {
               <PhotoPickerField name={firstName} photo={photo} onChange={setPhoto} disabled={isSubmitting} />
             )}
 
-            {/* Code step: just the code. The email it was sent to is in the subtitle above.
-                Number keypad; "one-time code" lets the phone offer the code from the email */}
-            {mode === "confirm" && (
+            {/* Code steps (confirming an account, or resetting a password): the email it was sent
+                to is in the subtitle above. Number keypad; "one-time code" lets the phone offer
+                the code from the email */}
+            {asksCode && (
               <View style={styles.field}>
-                <Text style={styles.label}>Confirmation code</Text>
+                <Text style={styles.label}>{mode === "reset" ? "Reset code" : "Confirmation code"}</Text>
                 <TextInput
                   testID="auth-code"
-                  accessibilityLabel="Confirmation code"
+                  accessibilityLabel={mode === "reset" ? "Reset code" : "Confirmation code"}
                   style={[styles.input, focusedField === "code" && styles.inputFocused]}
                   value={code}
                   onChangeText={setCode}
@@ -306,19 +368,18 @@ export default function SignInScreen() {
                   autoComplete="one-time-code"
                   textContentType="oneTimeCode"
                   maxLength={6}
-                  returnKeyType="go"
-                  // Pressing "go" on the keyboard confirms, like pressing the button
-                  onSubmitEditing={handleSubmit}
+                  // Reset: "next" moves on to the new password; confirm: "go" confirms, like the button
+                  returnKeyType={mode === "reset" ? "next" : "go"}
+                  submitBehavior={mode === "reset" ? "submit" : undefined}
+                  onSubmitEditing={mode === "reset" ? () => passwordRef.current?.focus() : handleSubmit}
                   onFocus={() => setFocusedField("code")}
                   onBlur={() => setFocusedField(null)}
                 />
               </View>
             )}
 
-            {/* Email and password: for signing in and creating an account, not the code step */}
-            {mode !== "confirm" && (
-            <>
             {/* Email: email keyboard, no auto-capitalizing or autocorrecting the address */}
+            {asksEmail && (
             <View style={styles.field}>
               <Text style={styles.label}>Calvin email</Text>
               <TextInput
@@ -336,38 +397,42 @@ export default function SignInScreen() {
                 // "username" pairs the email with the password so autofill offers the saved login
                 autoComplete="username"
                 textContentType="username"
+                // Forgot step: the email is the only field, so "go" sends the code. Otherwise
                 // "next" moves on to the password instead of submitting; keep the keyboard up
-                returnKeyType="next"
-                submitBehavior="submit"
-                onSubmitEditing={() => passwordRef.current?.focus()}
+                returnKeyType={mode === "forgot" ? "go" : "next"}
+                submitBehavior={mode === "forgot" ? undefined : "submit"}
+                onSubmitEditing={mode === "forgot" ? handleSubmit : () => passwordRef.current?.focus()}
                 onFocus={() => setFocusedField("email")}
                 onBlur={() => setFocusedField(null)}
               />
             </View>
+            )}
 
             {/* Password: hidden unless the student taps Show; autofill hint depends on the mode */}
+            {asksPassword && (
             <View style={styles.field}>
-              <Text style={styles.label}>Password</Text>
+              <Text style={styles.label}>{mode === "reset" ? "New password" : "Password"}</Text>
               <View style={[styles.inputRow, focusedField === "password" && styles.inputFocused]}>
                 <TextInput
                   ref={passwordRef}
                   testID="auth-password"
-                  accessibilityLabel="Password"
+                  accessibilityLabel={mode === "reset" ? "New password" : "Password"}
                   style={styles.inputInRow}
                   value={password}
                   onChangeText={setPassword}
-                  placeholder={mode === "signUp" ? "Create a password" : "Your password"}
+                  placeholder={isNewPassword ? "Create a password" : "Your password"}
                   placeholderTextColor={colors.textMuted}
                   secureTextEntry={!showPassword}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  autoComplete={mode === "signUp" ? "new-password" : "current-password"}
-                  textContentType={mode === "signUp" ? "newPassword" : "password"}
+                  // A new password lets the phone suggest a strong one and save it
+                  autoComplete={isNewPassword ? "new-password" : "current-password"}
+                  textContentType={isNewPassword ? "newPassword" : "password"}
                   returnKeyType="go"
                   // Pressing "go" on the keyboard submits, like pressing the button
                   onSubmitEditing={handleSubmit}
-                  // Screen readers hear the rule when they reach the field (only when creating a password)
-                  accessibilityHint={mode === "signUp" ? PASSWORD_RULE : undefined}
+                  // Screen readers hear the rules when they reach the field (only for a new password)
+                  accessibilityHint={isNewPassword ? PASSWORD_HINT : undefined}
                   onFocus={() => setFocusedField("password")}
                   onBlur={() => setFocusedField(null)}
                 />
@@ -382,10 +447,22 @@ export default function SignInScreen() {
                 </Pressable>
               </View>
 
-              {/* The password rule, visible before typing; only when creating an account */}
-              {mode === "signUp" && <Text style={styles.helperText}>{PASSWORD_RULE}</Text>}
+              {/* The password rules, ticked off live as the student types; only for a new password */}
+              {isNewPassword && <PasswordChecklist password={password} />}
+
+              {/* Signing in only: a way out for a forgotten password, right under the field */}
+              {mode === "signIn" && (
+                <Pressable
+                  testID="auth-forgot-password"
+                  accessibilityRole="button"
+                  style={[styles.forgotLink, isSubmitting && styles.toggleBusy]}
+                  onPress={openForgotPassword}
+                  disabled={isSubmitting}
+                >
+                  <Text style={styles.linkText}>Forgot password?</Text>
+                </Pressable>
+              )}
             </View>
-            </>
             )}
 
             {/* Form-level messages sit just above the button. Words + icon, never color alone,
@@ -434,8 +511,8 @@ export default function SignInScreen() {
               <Text style={styles.buttonText}>{isSubmitting ? text.submitting : text.submit}</Text>
             </Pressable>
 
-            {/* Code step only: ask for a new email, in case the first one never came or expired */}
-            {mode === "confirm" && (
+            {/* Code steps only: ask for a new email, in case the first one never came or expired */}
+            {asksCode && (
               <Pressable
                 testID="auth-resend"
                 accessibilityRole="button"
@@ -671,7 +748,8 @@ const styles = StyleSheet.create({
     // boxShadow: "0px 0px 0px 4px rgba(140, 33, 49, 0.18)",
   },
   showToggle: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, justifyContent: "center", alignItems: "center" },
-  helperText: { fontSize: 14, lineHeight: 20, color: colors.textMuted },
+  // "Forgot password?": sits at the right edge under the password box, with a 44pt-tall tap area
+  forgotLink: { alignSelf: "flex-end", minHeight: 44, justifyContent: "center" },
   linkText: { color: colors.calvinMaroon, fontSize: 15, fontWeight: "600" },
 
   // Message boxes: tinted background, 1px border in the same hue, icon + words
