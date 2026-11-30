@@ -17,6 +17,19 @@ function isInvalidJsonError(error: unknown): boolean {
   );
 }
 
+// What the app shows when a request body is bigger than express.json() accepts (100 KB).
+// In practice only a photo that skipped the app's shrinking can be this big
+const UPLOAD_TOO_LARGE = "That upload is too large. Please choose a smaller photo";
+
+// express.json() throws this kind of error when a request body is over its size limit
+function isTooLargeError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { type?: unknown }).type === "entity.too.large"
+  );
+}
+
 // Turns errors thrown by the services into JSON responses with the right status code.
 // Express only treats middleware as an error handler when it takes all four arguments.
 export function errorHandler(
@@ -32,6 +45,12 @@ export function errorHandler(
 
   if (isInvalidJsonError(error)) {
     response.status(400).json({ error: "Invalid JSON body" });
+    return;
+  }
+
+  // Too big to read: a clear 413 instead of a logged 500
+  if (isTooLargeError(error)) {
+    response.status(413).json({ error: UPLOAD_TOO_LARGE });
     return;
   }
 

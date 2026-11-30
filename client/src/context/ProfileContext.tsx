@@ -12,6 +12,7 @@ import {
   DEFAULT_USER_ID,
   fetchProfile,
   updateProfileApi,
+  uploadProfilePhotoApi,
 } from "../api/profile";
 import {
   CatalogSport,
@@ -44,6 +45,8 @@ export type Profile = {
   skillLevel: SkillLevel;
   bio?: string | null;
   classYear?: number | null;
+  // Address of the student's profile photo; missing means they haven't added one (show their letter)
+  photoUrl?: string | null;
 };
 
 type ProfileContextType = {
@@ -66,6 +69,8 @@ type ProfileContextType = {
   ) => Promise<void>;
   // Removes a sport from the user_sports table and updates local state
   removeUserSport: (sportId: number) => Promise<void>;
+  // Saves a new profile photo (base64 JPEG from pickProfilePhoto) and shows it right away
+  changeProfilePhoto: (photoBase64: string) => Promise<void>;
   // True when someone is signed in on this device (on the web this survives a reload)
   isSignedIn: boolean;
   // False only while the web page is still starting up and hasn't read the saved sign-in yet.
@@ -176,6 +181,8 @@ export function ProfileProvider({
             email: serverProfile.schoolEmail || prev.email,
             ...(serverProfile.bio ? { bio: serverProfile.bio } : {}),
             ...(serverProfile.classYear ? { classYear: serverProfile.classYear } : {}),
+            // Only added when there's a photo, like bio and classYear above
+            ...(serverProfile.profilePhotoUrl ? { photoUrl: serverProfile.profilePhotoUrl } : {}),
           },
         };
       });
@@ -302,6 +309,19 @@ export function ProfileProvider({
     }));
   };
 
+  // Saves a new profile photo and shows it right away. Errors are passed on, so the Profile tab
+  // can show the server's message (and nothing changes on screen)
+  const changeProfilePhoto: ProfileContextType["changeProfilePhoto"] = async (photoBase64) => {
+    // The photo belongs to the student who was showing when they chose it
+    const id = currentId;
+    const saved = await uploadProfilePhotoApi(photoBase64);
+
+    setProfilesById((all) => ({
+      ...all,
+      [id]: { ...(all[id] ?? blankProfile(id)), photoUrl: saved.profilePhotoUrl },
+    }));
+  };
+
   return (
     <ProfileContext.Provider
       value={{
@@ -316,6 +336,7 @@ export function ProfileProvider({
         signOut,
         saveUserSport,
         removeUserSport,
+        changeProfilePhoto,
         availableSports,
         userSports,
       }}

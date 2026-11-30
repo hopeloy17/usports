@@ -7,6 +7,7 @@ import { clearSession, loadSession, saveSession } from "../../../api/session";
 import * as sportsApi from "../../../api/sports";
 import { EventProvider, useEvents } from "../../../context/EventContext";
 import { ProfileProvider } from "../../../context/ProfileContext";
+import { pickProfilePhoto } from "../../../utils/pickProfilePhoto";
 import ProfileScreen from "../profile";
 
 jest.mock("../../../api/events");
@@ -18,6 +19,20 @@ jest.mock("expo-router", () => ({
   ...jest.requireActual("expo-router"),
   router: { replace: jest.fn() },
 }));
+
+// "Add photo" opens the phone's photo library, which tests don't have; each test decides what
+// the student "chooses"
+jest.mock("../../../utils/pickProfilePhoto", () => ({ pickProfilePhoto: jest.fn() }));
+
+// expo-image draws with native code; a plain View that keeps every prop lets tests read the
+// photo's address (same fake as components/__tests__/Avatar.test.tsx)
+jest.mock("expo-image", () => {
+  const ReactActual = jest.requireActual("react");
+  const { View } = jest.requireActual("react-native");
+  return { Image: (props: object) => ReactActual.createElement(View, props) };
+});
+
+const mockedPickPhoto = jest.mocked(pickProfilePhoto);
 
 const mockServerEvents: eventApi.ServerEvent[] = [
   {
@@ -315,5 +330,132 @@ describe("ProfileScreen", () => {
     const updatedRow = await findByTestId("user-sport-row-1");
     expect(updatedRow).toHaveTextContent(/Basketball/);
     expect(updatedRow).toHaveTextContent(/Advanced/);
+  });
+
+  // ----- Profile photo (#104) -----
+
+  // The test student, their photo's address before and after a change, and a "chosen" photo
+  const STUDENT_ID = "11111111-1111-1111-1111-111111111111";
+  const OLD_PHOTO_URL = "https://example.supabase.co/storage/v1/object/public/avatars/1111.jpg?v=1";
+  const NEW_PHOTO_URL = "https://example.supabase.co/storage/v1/object/public/avatars/1111.jpg?v=2";
+  const PICKED = { uri: "file:///cache/shrunk.jpg", base64: "/9j/shrunk" };
+
+  // The test student's profile as the server returns it, with the given photo address
+  const studentWithPhoto = (profilePhotoUrl: string | null) => ({
+    id: STUDENT_ID,
+    name: "You",
+    schoolEmail: "student@calvin.edu",
+    classYear: 2027,
+    bio: null,
+    profilePhotoUrl,
+  });
+
+  // Signs the test student in on this "device"; their saved profile has the given photo
+  const signInWithPhoto = (profilePhotoUrl: string | null) => {
+    (profileApi.fetchProfile as jest.Mock).mockResolvedValue(studentWithPhoto(profilePhotoUrl));
+    saveSession({ userId: STUDENT_ID, accessToken: "token-abc" });
+  };
+
+  it("shows the first letter and an Add photo button for a student without a photo", async () => {
+    signInWithPhoto(null);
+    const { findByText, getByTestId, queryByTestId } = await renderWithProviders(<ProfileScreen />);
+
+    expect(await findByText("Y")).toBeTruthy();
+    expect(getByTestId("change-photo-button")).toHaveTextContent("Add photo");
+    expect(queryByTestId("profile-avatar-photo")).toBeNull();
+  });
+
+  it("shows the saved photo instead of the letter, with a Change photo button", async () => {
+    signInWithPhoto(OLD_PHOTO_URL);
+    const { findByTestId, getByTestId, queryByText } = await renderWithProviders(<ProfileScreen />);
+
+    expect((await findByTestId("profile-avatar-photo")).props.source).toEqual({ uri: OLD_PHOTO_URL });
+    expect(getByTestId("change-photo-button")).toHaveTextContent("Change photo");
+    expect(queryByText("Y")).toBeNull();
+  });
+
+  it("lets a student who joined before photos existed swap the letter for a photo", async () => {
+    signInWithPhoto(null);
+    mockedPickPhoto.mockResolvedValue(PICKED);
+    (profileApi.uploadProfilePhotoApi as jest.Mock).mockResolvedValue(studentWithPhoto(NEW_PHOTO_URL));
+    const { findByText, findByTestId, getByTestId } = await renderWithProviders(<ProfileScreen />);
+    await findByText("student@calvin.edu"); // the profile has loaded
+
+    await act(async () => fireEvent.press(getByTestId("change-photo-button")));
+
+    // The shrunk photo is what gets sent
+    expect(profileApi.uploadProfilePhotoApi).toHaveBeenCalledWith(PICKED.base64);
+    expect((await findByTestId("profile-avatar-photo")).props.source).toEqual({ uri: NEW_PHOTO_URL });
+    expect(getByTestId("change-photo-button")).toHaveTextContent("Change photo");
+  });
+
+  it("shows the new photo, not the old one, after changing it", async () => {
+    signInWithPhoto(OLD_PHOTO_URL);
+    mockedPickPhoto.mockResolvedValue(PICKED);
+    (profileApi.uploadProfilePhotoApi as jest.Mock).mockResolvedValue(studentWithPhoto(NEW_PHOTO_URL));
+    const { findByTestId, getByTestId } = await renderWithProviders(<ProfileScreen />);
+    await findByTestId("profile-avatar-photo");
+
+    await act(async () => fireEvent.press(getByTestId("change-photo-button")));
+
+    await waitFor(() =>
+      expect(getByTestId("profile-avatar-photo").props.source).toEqual({ uri: NEW_PHOTO_URL }),
+    );
+  });
+
+  it("changes nothing when the student closes the photo library without choosing", async () => {
+    signInWithPhoto(null);
+    mockedPickPhoto.mockResolvedValue(null);
+    const { findByText, getByTestId, queryByTestId } = await renderWithProviders(<ProfileScreen />);
+    await findByText("student@calvin.edu");
+
+    await act(async () => fireEvent.press(getByTestId("change-photo-button")));
+
+    expect(profileApi.uploadProfilePhotoApi).not.toHaveBeenCalled();
+    expect(queryByTestId("profile-photo-error")).toBeNull();
+    expect(getByTestId("change-photo-button")).toHaveTextContent("Add photo");
+  });
+
+  it("shows the server's message and keeps the old photo when saving fails", async () => {
+    signInWithPhoto(OLD_PHOTO_URL);
+    mockedPickPhoto.mockResolvedValue(PICKED);
+    (profileApi.uploadProfilePhotoApi as jest.Mock).mockRejectedValue(
+      new Error("That photo is too large. Please choose another one"),
+    );
+    const { findByTestId, getByTestId } = await renderWithProviders(<ProfileScreen />);
+    await findByTestId("profile-avatar-photo");
+
+    await act(async () => fireEvent.press(getByTestId("change-photo-button")));
+
+    expect(await findByTestId("profile-photo-error")).toHaveTextContent(
+      "That photo is too large. Please choose another one",
+    );
+    expect(getByTestId("profile-avatar-photo").props.source).toEqual({ uri: OLD_PHOTO_URL });
+  });
+
+  it("says Saving photo... and can't be pressed again while the photo uploads", async () => {
+    signInWithPhoto(null);
+    mockedPickPhoto.mockResolvedValue(PICKED);
+    // An upload the test finishes by hand, so it can look at the screen mid-upload
+    let finishUpload!: (profile: profileApi.ServerProfile) => void;
+    (profileApi.uploadProfilePhotoApi as jest.Mock).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishUpload = resolve;
+        }),
+    );
+    const { findByText, getByTestId } = await renderWithProviders(<ProfileScreen />);
+    await findByText("student@calvin.edu");
+
+    // Pressed WITHOUT await: the press only finishes once the upload does
+    fireEvent.press(getByTestId("change-photo-button"));
+
+    await waitFor(() =>
+      expect(getByTestId("change-photo-button")).toHaveTextContent("Saving photo..."),
+    );
+    expect(getByTestId("change-photo-button")).toBeDisabled();
+
+    await act(async () => finishUpload(studentWithPhoto(NEW_PHOTO_URL)));
+    expect(getByTestId("change-photo-button")).toHaveTextContent("Change photo");
   });
 });

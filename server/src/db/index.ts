@@ -442,6 +442,37 @@ export async function updateProfile(userId: string, updates: Record<string, any>
   return data;
 }
 
+// The Supabase Storage bucket that holds profile photos
+// (made by supabase/migrations/20261129000000_profile_photos_bucket.sql)
+const AVATAR_BUCKET = 'avatars';
+
+/**
+ * Saves a student's profile photo to Supabase Storage as avatars/<user id>.jpg.
+ * Each student has exactly one file: a new photo overwrites the old one.
+ *
+ * @param {string} userId - UUID of the student; also the file's name
+ * @param {Buffer} photo - The JPEG's bytes (already checked by the profile service)
+ * @returns {Promise<string>} The photo's public address (anyone with the link can see it)
+ * @throws {Error} If Supabase refuses the upload (e.g. the bucket is missing) or can't be reached
+ */
+export async function uploadProfilePhoto(userId: string, photo: Buffer): Promise<string> {
+  const fileName = `${userId}.jpg`;
+  const bucket = supabase.storage.from(AVATAR_BUCKET);
+
+  // upsert: replace the student's old photo instead of failing because the file already exists
+  const { error } = await bucket.upload(fileName, photo, {
+    contentType: 'image/jpeg',
+    upsert: true,
+  });
+
+  if (error) {
+    throw new Error(`uploadProfilePhoto failed for user ${userId}: ${error.message}`);
+  }
+
+  // Builds the address from the bucket and file name (no network call)
+  return bucket.getPublicUrl(fileName).data.publicUrl;
+}
+
 // The columns written when a student's profile row is first created at sign-in
 export type NewUserRow = {
   id: string;

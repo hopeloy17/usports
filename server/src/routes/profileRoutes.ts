@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { getRequestUserId } from "../auth/requestUser";
-import { getUserProfile, getUserProfileSports, removeUserProfileSport, saveUserProfileSport, updateUserProfile } from "../services/profileService";
+import { getUserProfile, getUserProfileSports, removeUserProfileSport, saveUserProfileSport, updateUserProfile, updateUserProfilePhoto } from "../services/profileService";
 
 // Like eventRoutes: routes only translate HTTP into service calls. The profile rules live
 // in the profile service, and the error handler in app.ts turns its errors into status codes.
@@ -15,6 +15,13 @@ router.get("/", async (request, response) => {
 // PUT /api/profile -> update name, bio, and/or classYear, returning the updated profile
 router.put("/", async (request, response) => {
   response.status(200).json(await updateUserProfile(await getRequestUserId(request), request.body));
+});
+
+// PUT /api/profile/photo -> save a new profile photo ({ photo: "<base64 JPEG>" }) and return
+// the updated profile with the photo's new address
+router.put("/photo", async (request, response) => {
+  const userId = await getRequestUserId(request);
+  response.status(200).json(await updateUserProfilePhoto(userId, request.body));
 });
 
 // Returns all sports and proficiency levels on the signed-in user's profile
