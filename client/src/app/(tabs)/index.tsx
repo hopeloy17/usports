@@ -104,6 +104,10 @@ export default function EventFeedScreen() {
     });
   };
 
+  // Clears sport, skill and date in one tap. Goes through selectServerFilter so the server
+  // sends the full game list again (sport and date are filtered there, not just on screen)
+  const clearAllFilters = () => selectServerFilter({});
+
   return (
     <View style={commonStyles.container}>
       {/* Header measures its height so the dialog can sit right below it */}
@@ -160,6 +164,18 @@ export default function EventFeedScreen() {
               selectServerFilter({ ...filters, date })
             }
           />
+          {/* Only offered when there is something to clear. Sits last so the chips above
+              don't shift when it appears */}
+          {activeFilterCount > 0 && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Clear all filters"
+              onPress={clearAllFilters}
+              style={styles.clearAllButton}
+            >
+              <Text style={styles.clearAllText}>Clear all</Text>
+            </Pressable>
+          )}
         </View>
       </Modal>
 
@@ -222,6 +238,9 @@ const styles = StyleSheet.create({
   },
   dialogLabel: { paddingHorizontal: 12, fontSize: 13, fontWeight: "600", color: colors.textSecondary },
   chipRow: { paddingHorizontal: 12, gap: 8 },
+  // Text-only button on the right; minHeight keeps the tap area at the 44pt touch minimum
+  clearAllButton: { alignSelf: "flex-end", minHeight: 44, justifyContent: "center", paddingHorizontal: 12 },
+  clearAllText: { fontSize: 14, fontWeight: "600", color: colors.primary },
 
   chip: {
     paddingVertical: 8,
