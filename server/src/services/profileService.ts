@@ -1,5 +1,5 @@
 // Zuriel's Supabase data functions for the users table
-import { getProfile, updateProfile, deleteUserSportRow, getSportsList, getUserSportsRows, SportCatalogRow, upsertUserSportRow, UserSportRow } from "../db";
+import { getProfile, updateProfile, uploadProfilePhoto, deleteUserSportRow, getSportsList, getUserSportsRows, SportCatalogRow, upsertUserSportRow, UserSportRow } from "../db";
 import { NotFoundError, ValidationError } from "./errors";
 
 // The profile as the API sends it: camelCase, and only the fields a client should see
@@ -64,6 +64,79 @@ export async function updateUserProfile(userId: unknown, input: unknown): Promis
   await findUserRow(id);
 
   return toProfile(await updateProfile(id, columns));
+}
+
+// Largest photo accepted, in bytes. The app shrinks every photo to a 256×256 JPEG of about
+// 30 KB, so only a request that skipped the app gets near this. It also keeps the base64 text
+// (a third bigger than the photo) under express.json()'s 100 KB body limit
+const MAX_PHOTO_BYTES = 64 * 1024;
+
+// Every JPEG file starts with these three bytes
+const JPEG_START = [0xff, 0xd8, 0xff];
+
+// Base64 text: letters, digits, "+" and "/", with up to two "=" at the end
+const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
+
+// Messages the app shows word for word
+const PHOTO_REQUIRED = "Please choose a photo";
+const PHOTO_UNREADABLE = "That photo couldn't be read. Please choose another one";
+const PHOTO_TOO_LARGE = "That photo is too large. Please choose another one";
+
+/**
+ * Saves a new profile photo for the given user and returns their updated profile.
+ * The photo goes to Supabase Storage (avatars/<user id>.jpg, replacing any older one); the users
+ * table only keeps its address. The address ends in "?v=<time>", so every new photo has a new
+ * address and phones that saved the old photo fetch the new one.
+ *
+ * @param userId - The user's id (a UUID)
+ * @param input - The request body: { photo: "<base64 JPEG>" }
+ * @returns The profile with its new profilePhotoUrl
+ * @throws ValidationError if the id is invalid, or the photo is missing, not a JPEG, or over 64 KB
+ * @throws NotFoundError if no user has that id (nothing is uploaded)
+ */
+export async function updateUserProfilePhoto(userId: unknown, input: unknown): Promise<Profile> {
+  const id = readUserId(userId);
+  // Check the photo before touching storage, so a bad request saves nothing
+  const photo = readPhoto(input);
+
+  // A missing user gets a clear 404, and no stray file is left in storage
+  await findUserRow(id);
+
+  const address = await uploadProfilePhoto(id, photo);
+  return toProfile(await updateProfile(id, { profile_photo_url: `${address}?v=${Date.now()}` }));
+}
+
+// Checks the body holds a small JPEG as base64 text, and returns the photo's bytes
+function readPhoto(input: unknown): Buffer {
+  const photo =
+    typeof input === "object" && input !== null ? (input as Record<string, unknown>).photo : undefined;
+
+  if (typeof photo !== "string") {
+    throw new ValidationError(PHOTO_REQUIRED);
+  }
+
+  // Some phones wrap base64 onto several lines; the line breaks aren't part of the photo
+  const text = photo.replace(/\s/g, "");
+  if (text === "") {
+    throw new ValidationError(PHOTO_REQUIRED);
+  }
+
+  // Buffer.from quietly skips characters that aren't base64, so reject them first
+  if (!BASE64_PATTERN.test(text)) {
+    throw new ValidationError(PHOTO_UNREADABLE);
+  }
+
+  const bytes = Buffer.from(text, "base64");
+
+  if (bytes.length > MAX_PHOTO_BYTES) {
+    throw new ValidationError(PHOTO_TOO_LARGE);
+  }
+
+  if (!JPEG_START.every((byte, index) => bytes[index] === byte)) {
+    throw new ValidationError(PHOTO_UNREADABLE);
+  }
+
+  return bytes;
 }
 
 // Checks the user id is present and shaped like a UUID, and returns it as a string
