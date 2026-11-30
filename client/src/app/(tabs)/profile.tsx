@@ -8,7 +8,9 @@ import {
   useProfile,
 } from "../../context/ProfileContext";
 import GameCard from "../../components/GameCard";
+import Avatar from "../../components/Avatar";
 import { colors, commonStyles } from "../../styles/common";
+import { pickProfilePhoto } from "../../utils/pickProfilePhoto";
 
 // Capitalizes a database lowercase skill tier ("intermediate") for display ("Intermediate")
 function formatSkillLabel(skillLevel: string): string {
@@ -24,6 +26,7 @@ export default function ProfileScreen() {
     updateProfile,
     saveUserSport,
     removeUserSport,
+    changeProfilePhoto,
     error: profileError,
     signOut,
   } = useProfile();
@@ -45,9 +48,13 @@ export default function ProfileScreen() {
   const [sportError, setSportError] = useState<string | null>(null);
   const [isSavingSport, setIsSavingSport] = useState(false);
 
-  // Filter campus events down to games this student has joined, and derive their avatar initial
+  // State for the "Add photo" / "Change photo" button under the avatar
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [isSavingPhoto, setIsSavingPhoto] = useState(false);
+
+  // Filter campus events down to games this student has joined
+  // (the avatar's letter now comes from the Avatar component)
   const myGames = events.filter((e) => e.isJoinedByMe);
-  const initials = profile.displayName.trim().charAt(0).toUpperCase() || "?";
 
   // Opens the inline identity editor populated with the student's current name and skill tier
   const startEditing = () => {
@@ -144,6 +151,22 @@ export default function ProfileScreen() {
     }
   };
 
+  // "Add photo" / "Change photo": the student picks a photo (shrunk by pickProfilePhoto), then
+  // it's saved to their profile. Closing the library without choosing changes nothing
+  const handleChangePhoto = async () => {
+    setPhotoError(null);
+    try {
+      const photo = await pickProfilePhoto();
+      if (!photo) return; // `finally` still runs
+      setIsSavingPhoto(true);
+      await changeProfilePhoto(photo.base64);
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : "Couldn't save your photo. Please try again.");
+    } finally {
+      setIsSavingPhoto(false);
+    }
+  };
+
   // Forgets this student on this device, then goes to the sign-in screen
   // (replace, not push, so the back button can't return to the signed-out profile)
   const handleSignOut = () => {
@@ -161,14 +184,37 @@ export default function ProfileScreen() {
       { /* Identity card: avatar, name, email, skill tier */ }
       <View style={[commonStyles.card, styles.card]}>
         <View style={styles.identityRow}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{initials}</Text>
+          {/* Photo (or first letter), with the button to add or change it underneath */}
+          <View style={styles.avatarColumn}>
+            <Avatar testID="profile-avatar" name={profile.displayName} photoUrl={profile.photoUrl} />
+            <Pressable
+              testID="change-photo-button"
+              accessibilityRole="button"
+              style={styles.photoButton}
+              // Small text, so stretch the tap area to about 44 points
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              onPress={handleChangePhoto}
+              disabled={isSavingPhoto}
+            >
+              <Text style={[styles.photoButtonText, isSavingPhoto && styles.disabled]}>
+                {isSavingPhoto ? "Saving photo..." : profile.photoUrl ? "Change photo" : "Add photo"}
+              </Text>
+            </Pressable>
           </View>
           <View style={styles.identityText}>
             <Text testID="profile-name" style={styles.name}>{profile.displayName}</Text>
             <Text style={styles.email}>{profile.email}</Text>
           </View>
         </View>
+
+        {/* Why the photo wasn't saved (the server's message, or a network problem) */}
+        {photoError && (
+          <View style={styles.errorContainer}>
+            <Text testID="profile-photo-error" accessibilityRole="alert" style={styles.errorText}>
+              {photoError}
+            </Text>
+          </View>
+        )}
 
         {profileError && !isEditing && (
           <View style={styles.errorContainer}>
@@ -457,15 +503,10 @@ const styles = StyleSheet.create({
   },
   addSportTriggerText: { color: "white", fontSize: 13, fontWeight: "700" },
   identityRow: { flexDirection: "row", alignItems: "center", gap: 16 },
-  avatar: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: colors.primary,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarText: { color: "white", fontSize: 28, fontWeight: "bold" },
+  // The avatar with its "Add photo" / "Change photo" button centered underneath
+  avatarColumn: { alignItems: "center", gap: 4 },
+  photoButton: { paddingVertical: 4 },
+  photoButtonText: { fontSize: 13, fontWeight: "600", color: colors.primary },
   identityText: { flex: 1 },
   name: { fontSize: 20, fontWeight: "bold", color: colors.textPrimary },
   email: { fontSize: 14, color: colors.textMuted, marginTop: 2 },

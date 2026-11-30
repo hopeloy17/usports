@@ -12,6 +12,8 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as authApi from "../../api/auth";
 import type { SignInResult } from "../../api/auth";
 import { ApiError } from "../../api/errors";
+import * as profileApi from "../../api/profile";
+import { pickProfilePhoto } from "../../utils/pickProfilePhoto";
 import SignInScreen from "../sign-in";
 
 // Fake the API so these tests never make real network calls; each test picks the answer
@@ -33,6 +35,20 @@ jest.mock("../../context/ProfileContext", () => ({
   useProfile: () => ({ setSignedInUser: mockSetSignedInUser }),
 }));
 
+// The photo chosen while creating an account is saved with the profile API once the code is
+// right. Fake that call and the phone's photo library (each test decides what's "chosen")
+jest.mock("../../api/profile");
+jest.mock("../../utils/pickProfilePhoto", () => ({ pickProfilePhoto: jest.fn() }));
+
+// expo-image draws with native code; a plain View that keeps every prop (see Avatar.test.tsx)
+jest.mock("expo-image", () => {
+  const ReactActual = jest.requireActual("react");
+  const { View } = jest.requireActual("react-native");
+  return { Image: (props: object) => ReactActual.createElement(View, props) };
+});
+
+const mockedUpload = jest.mocked(profileApi.uploadProfilePhotoApi);
+const mockedPickPhoto = jest.mocked(pickProfilePhoto);
 const mockedSignIn = jest.mocked(authApi.signIn);
 const mockedSignUp = jest.mocked(authApi.signUp);
 const mockedConfirm = jest.mocked(authApi.confirmSignUp);
@@ -740,5 +756,93 @@ describe("SignInScreen: confirming with the code", () => {
 
     expect(getByTestId("auth-submit")).toHaveTextContent("Sign in");
     expect(queryByLabelText("Confirmation code")).toBeNull();
+  });
+});
+
+// ===========================================================================
+// Optional profile photo while creating an account (#104)
+// ===========================================================================
+describe("SignInScreen: profile photo when creating an account", () => {
+  // The photo the student "chooses" (already shrunk), and the sign-in a right code gives back
+  const PICKED = { uri: "file:///cache/shrunk.jpg", base64: "/9j/shrunk" };
+  const CONFIRMED: SignInResult = {
+    userId: "22222222-2222-4222-8222-222222222222",
+    accessToken: "brand-new-token",
+  };
+
+  type Screen = Awaited<ReturnType<typeof renderScreen>>;
+
+  // Creates an account (choosing a photo first if asked), then types the right code
+  async function signUpAndConfirm(screen: Screen, { choosePhoto }: { choosePhoto: boolean }) {
+    await screen.toggleMode();
+    await screen.typeFirstName(FIRST_NAME);
+    await screen.typeCredentials(EMAIL, PASSWORD);
+    if (choosePhoto) {
+      mockedPickPhoto.mockResolvedValue(PICKED);
+      await fireEvent.press(screen.getByTestId("signup-photo-pick"));
+    }
+    mockedSignUp.mockResolvedValue(CHECK_INBOX);
+    await screen.pressSubmit();
+
+    mockedConfirm.mockResolvedValue(CONFIRMED);
+    await fireEvent.changeText(screen.getByLabelText("Confirmation code"), CODE);
+    await screen.pressSubmit();
+  }
+
+  it("offers an optional photo when creating an account, but not when signing in", async () => {
+    const screen = await renderScreen();
+    expect(screen.queryByText("Profile photo (optional)")).toBeNull();
+
+    await screen.toggleMode();
+
+    expect(screen.getByText("Profile photo (optional)")).toBeTruthy();
+    expect(screen.getByTestId("signup-photo-pick")).toHaveTextContent("Add photo");
+  });
+
+  it("previews the first letter of the name typed so far", async () => {
+    const screen = await renderScreen();
+    await screen.toggleMode();
+
+    await screen.typeFirstName("jordan");
+
+    expect(within(screen.getByTestId("signup-avatar")).getByText("J")).toBeTruthy();
+  });
+
+  it("saves the chosen photo with the new sign-in once the code is right, then opens the feed", async () => {
+    mockedUpload.mockResolvedValue({} as profileApi.ServerProfile);
+    const screen = await renderScreen();
+
+    await signUpAndConfirm(screen, { choosePhoto: true });
+
+    // Sent with the brand-new token: this device hasn't saved the sign-in yet
+    expect(mockedUpload).toHaveBeenCalledWith(PICKED.base64, CONFIRMED.accessToken);
+    // Saved BEFORE the app switches to the new student, so their profile loads with the photo
+    expect(mockedUpload.mock.invocationCallOrder[0]).toBeLessThan(
+      mockSetSignedInUser.mock.invocationCallOrder[0],
+    );
+    expect(mockSetSignedInUser).toHaveBeenCalledWith(CONFIRMED);
+    expect(mockedReplace).toHaveBeenCalledWith("/(tabs)");
+  });
+
+  it("doesn't upload anything when no photo was chosen", async () => {
+    const screen = await renderScreen();
+
+    await signUpAndConfirm(screen, { choosePhoto: false });
+
+    expect(mockedUpload).not.toHaveBeenCalled();
+    expect(mockSetSignedInUser).toHaveBeenCalledWith(CONFIRMED);
+  });
+
+  it("still signs the student in if the photo can't be saved (they can add it on Profile)", async () => {
+    mockedUpload.mockRejectedValue(new Error("Can't reach the USports server"));
+    // The screen logs the failure for the team; keep the test output clean
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const screen = await renderScreen();
+
+    await signUpAndConfirm(screen, { choosePhoto: true });
+
+    expect(mockSetSignedInUser).toHaveBeenCalledWith(CONFIRMED);
+    expect(mockedReplace).toHaveBeenCalledWith("/(tabs)");
+    warn.mockRestore();
   });
 });

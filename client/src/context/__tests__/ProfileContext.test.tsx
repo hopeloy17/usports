@@ -22,6 +22,10 @@ const NEW_STUDENT = {
   profilePhotoUrl: null,
 };
 
+// Where a student's photo lives once saved, and a message the server can send back
+const PHOTO_URL = "https://example.supabase.co/storage/v1/object/public/avatars/2222.jpg?v=1";
+const TOO_LARGE = "That photo is too large. Please choose another one";
+
 // Renders the profile context the way the app does (no starting student)
 const wrapper = ({ children }: { children: React.ReactNode }) => (
   <ProfileProvider>{children}</ProfileProvider>
@@ -323,5 +327,54 @@ describe("ProfileContext", () => {
         isLookingForPlayers: false,
       },
     ]);
+  });
+
+  // ----- Profile photo (#104) -----
+
+  it("shows the photo saved on the student's profile", async () => {
+    (profileApi.fetchProfile as jest.Mock).mockResolvedValue({ ...NEW_STUDENT, profilePhotoUrl: PHOTO_URL });
+    const { result } = await renderHook(() => useProfile(), { wrapper });
+
+    await act(async () => {
+      result.current.setSignedInUser({ userId: NEW_ID, accessToken: "token-new" });
+    });
+
+    await waitFor(() => expect(result.current.profile.photoUrl).toBe(PHOTO_URL));
+  });
+
+  it("saves a new photo and shows it right away", async () => {
+    (profileApi.fetchProfile as jest.Mock).mockResolvedValue(NEW_STUDENT);
+    (profileApi.uploadProfilePhotoApi as jest.Mock).mockResolvedValue({
+      ...NEW_STUDENT,
+      profilePhotoUrl: PHOTO_URL,
+    });
+    const { result } = await renderHook(() => useProfile(), { wrapper });
+    await act(async () => {
+      result.current.setSignedInUser({ userId: NEW_ID, accessToken: "token-new" });
+    });
+    await waitFor(() => expect(result.current.profile.displayName).toBe("jdoe12"));
+
+    await act(async () => {
+      await result.current.changeProfilePhoto("/9j/shrunk");
+    });
+
+    expect(profileApi.uploadProfilePhotoApi).toHaveBeenCalledWith("/9j/shrunk");
+    expect(result.current.profile.photoUrl).toBe(PHOTO_URL);
+  });
+
+  it("keeps the old photo and passes the server's message on when saving fails", async () => {
+    (profileApi.fetchProfile as jest.Mock).mockResolvedValue({ ...NEW_STUDENT, profilePhotoUrl: PHOTO_URL });
+    (profileApi.uploadProfilePhotoApi as jest.Mock).mockRejectedValue(new Error(TOO_LARGE));
+    const { result } = await renderHook(() => useProfile(), { wrapper });
+    await act(async () => {
+      result.current.setSignedInUser({ userId: NEW_ID, accessToken: "token-new" });
+    });
+    await waitFor(() => expect(result.current.profile.photoUrl).toBe(PHOTO_URL));
+
+    await act(async () => {
+      await expect(result.current.changeProfilePhoto("/9j/huge")).rejects.toThrow(TOO_LARGE);
+    });
+
+    expect(result.current.profile.photoUrl).toBe(PHOTO_URL);
   });
 });

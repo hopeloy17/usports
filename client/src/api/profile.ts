@@ -114,3 +114,50 @@ export async function updateProfileApi(
   fallbackProfile = { ...fallbackProfile, ...data };
   return data;
 }
+
+// Shown when a photo can't be sent because the server can't be reached. Unlike the name and
+// bio, photos aren't kept offline, so the student has to try again
+export const PHOTO_NETWORK_ERROR =
+  "Can't reach the USports server, so your photo wasn't saved. Check your connection and try again.";
+
+/**
+ * Saves a new profile photo for the signed-in student.
+ *
+ * @param photoBase64 - The shrunk JPEG as base64 text (from utils/pickProfilePhoto.ts)
+ * @param accessToken - Optional sign-in token to use instead of the one saved on this device.
+ *   Sign-up passes the brand-new token, because it uploads the photo before saving the sign-in
+ * @returns The updated profile, with the photo's new address in profilePhotoUrl
+ * @throws Error with the server's message (e.g. a photo that's too large), or PHOTO_NETWORK_ERROR
+ */
+export async function uploadProfilePhotoApi(
+  photoBase64: string,
+  accessToken?: string,
+): Promise<ServerProfile> {
+  const signIn = accessToken ? { Authorization: `Bearer ${accessToken}` } : authHeaders();
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/profile/photo`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...signIn },
+      body: JSON.stringify({ photo: photoBase64 }),
+    });
+  } catch {
+    // fetch only throws when the request never got a reply at all
+    throw new Error(PHOTO_NETWORK_ERROR);
+  }
+
+  if (!response.ok) {
+    // An expired or invalid sign-in token: forget it, so the app goes back to sign-in
+    forgetSignInIfRejected(response);
+    const errorBody = await response.json().catch(() => null);
+    throw new Error(
+      errorBody?.error || `Failed to save photo: ${response.status} ${response.statusText}`,
+    );
+  }
+
+  const data = await response.json();
+  // Keep the offline copy in step, like the other profile calls
+  fallbackProfile = { ...fallbackProfile, ...data };
+  return data;
+}

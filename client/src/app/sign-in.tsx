@@ -13,8 +13,11 @@ import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { confirmSignUp, resendCode, signIn, signUp } from "../api/auth";
 import { ApiError } from "../api/errors";
+import { uploadProfilePhotoApi } from "../api/profile";
 import { useProfile } from "../context/ProfileContext";
+import PhotoPickerField from "../components/PhotoPickerField";
 import { colors } from "../styles/common";
+import type { PickedPhoto } from "../utils/pickProfilePhoto";
 
 // Font Awesome's official React Native icons (drawn as SVG, no font file)
 import { FontAwesomeIcon } from "@fortawesome/react-native-fontawesome";
@@ -75,6 +78,17 @@ const NEEDS_CODE =
 // Shown up front in create-account mode so nobody learns it from an error.
 const PASSWORD_RULE = "Use at least 6 characters.";
 
+// Uploads the photo chosen while creating the account, using the brand-new sign-in token.
+// A failed upload never blocks signing in: the account is confirmed, and the student can add
+// the photo on the Profile tab
+async function savePhotoFromSignUp(photo: PickedPhoto, accessToken: string): Promise<void> {
+  try {
+    await uploadProfilePhotoApi(photo.base64, accessToken);
+  } catch (err) {
+    console.warn("[USports] The sign-up photo wasn't saved; it can be added on the Profile tab.", err);
+  }
+}
+
 export default function SignInScreen() {
   // Which form is showing, and what the student has typed
   const [mode, setMode] = useState<Mode>("signIn");
@@ -82,6 +96,8 @@ export default function SignInScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState(""); // the 6-digit code, at the confirm step
+  // Optional profile photo chosen while creating an account; uploaded once the code is confirmed
+  const [photo, setPhoto] = useState<PickedPhoto | null>(null);
 
   // Password starts hidden; the Show/Hide button flips it
   const [showPassword, setShowPassword] = useState(false);
@@ -141,6 +157,11 @@ export default function SignInScreen() {
       } else {
         // A right code confirms the account AND signs the student in, so open the feed
         const confirmed = await confirmSignUp(email, code);
+        // Save the photo they chose while creating the account. Done BEFORE switching the app
+        // to them, so their profile loads with the photo already there
+        if (photo) {
+          await savePhotoFromSignUp(photo, confirmed.accessToken);
+        }
         setSignedInUser(confirmed);
         router.replace("/(tabs)");
       }
@@ -260,6 +281,12 @@ export default function SignInScreen() {
                   onBlur={() => setFocusedField(null)}
                 />
               </View>
+            )}
+
+            {/* Optional profile photo: only when creating an account. Uploaded once the code is
+                confirmed, since only a signed-in student can save a photo */}
+            {mode === "signUp" && (
+              <PhotoPickerField name={firstName} photo={photo} onChange={setPhoto} disabled={isSubmitting} />
             )}
 
             {/* Code step: just the code. The email it was sent to is in the subtitle above.
