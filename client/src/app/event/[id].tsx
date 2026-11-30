@@ -33,8 +33,15 @@ export default function EventDetailsScreen() {
       // Push content below the translucent native header instead of under it (iOS)
       contentInsetAdjustmentBehavior="automatic"
     >
-      {/* Sets the title for the popup */}
-      <Stack.Screen options={{ title: `${event.sport} Game` }} />
+      {/* Sets the title for the popup and adds close button */}
+      <Stack.Screen options={{
+        title: `${event.sport} Game`,
+        headerRight: () => (
+          <Pressable onPress={() => router.dismiss()} accessibilityRole="button" accessibilityLabel="Close">
+            <FontAwesomeIcon icon={faXmark} size={20} />
+          </Pressable>
+        ),
+      }} />
 
       {/* Display the event details in a card-like format */}
       <View style={[commonStyles.card, styles.headerCard]}>
