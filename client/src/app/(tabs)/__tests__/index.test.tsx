@@ -297,4 +297,51 @@ describe("EventFeedScreen filters", () => {
     expect(await findByText("📍 Gainey Athletic Complex")).toBeTruthy();
     expect(queryByText("📍 Spoelhof Fieldhouse")).toBeNull();
   });
+
+  it("shows Clear all only once a filter is picked", async () => {
+    const { findByLabelText, queryByLabelText } = await renderWithProvider(<EventFeedScreen />);
+
+    // Nothing picked yet, so there is nothing to clear
+    await openFilters(findByLabelText);
+    expect(queryByLabelText("Clear all filters")).toBeNull();
+
+    // Any one filter (even skill, which never asks the server) brings the button in
+    await fireEvent.press(await findByLabelText("Filter by skill: Beginner"));
+    expect(await findByLabelText("Clear all filters")).toBeTruthy();
+  });
+
+  // The issue's "Done when": Basketball, Beginner and Tomorrow picked, then Clear all
+  it("clears every filter at once and reloads the full game list", async () => {
+    (eventApi.fetchEvents as jest.Mock).mockResolvedValue([
+      { ...mockServerEvents[0], dateTime: daysFromNow(0, 19) },
+      { ...mockServerEvents[1], dateTime: daysFromNow(1, 17) },
+    ]);
+    const { findByLabelText, findByText, queryByLabelText } = await renderWithProvider(
+      <EventFeedScreen />,
+    );
+
+    // Pick one of each filter; no game matches all three
+    await openFilters(findByLabelText);
+    await fireEvent.press(await findByLabelText("Filter by sport: Basketball"));
+    await fireEvent.press(await findByLabelText("Filter by skill: Beginner"));
+    await fireEvent.press(await findByLabelText("Filter by date: Tomorrow"));
+    expect(await findByText("No games match your filters.")).toBeTruthy();
+    expect(await findByText("Filters (3)")).toBeTruthy();
+
+    await fireEvent.press(await findByLabelText("Clear all filters"));
+
+    // Every chip is off, Clear all hides again, and the server is asked for every game
+    // (sport and date filter on the server, so clearing only the chips would not be enough)
+    expect(await findByLabelText("Filter by sport: Basketball")).not.toBeSelected();
+    expect(await findByLabelText("Filter by skill: Beginner")).not.toBeSelected();
+    expect(await findByLabelText("Filter by date: Tomorrow")).not.toBeSelected();
+    expect(queryByLabelText("Clear all filters")).toBeNull();
+    expect(eventApi.fetchEvents).toHaveBeenLastCalledWith({});
+
+    // Back on the screen: every game shows and the button has no number
+    await fireEvent.press(await findByLabelText("Close filters"));
+    expect(await findByText("📍 Spoelhof Fieldhouse")).toBeTruthy();
+    expect(await findByText("📍 Gainey Athletic Complex")).toBeTruthy();
+    expect(await findByText("Filters")).toBeTruthy();
+  });
 });
