@@ -10,12 +10,14 @@ import {
   updateEventRow,
   updateEventStatus,
   deleteUserSportRow,
+  ensureDefaultSports,
   getProfile,
   updateProfile,
   getSportsList,
   getUserSportsRows,
   upsertUserSportRow,
 } from "../../src/db";
+import { DEFAULT_SPORTS } from "../../src/data/sports";
 import { supabase } from "../../src/db/client";
 
 jest.mock("../../src/db/client", () => ({
@@ -370,6 +372,30 @@ describe("ensureUserRow", () => {
 describe("user_sports database helpers", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  it("seeds all default sports without overwriting existing rows", async () => {
+    const upsert = jest.fn().mockResolvedValue({ data: null, error: null });
+    mockedSupabase.from.mockReturnValue({ upsert } as never);
+
+    await expect(ensureDefaultSports()).resolves.toBeUndefined();
+    expect(mockedSupabase.from).toHaveBeenCalledWith("sports");
+    expect(upsert).toHaveBeenCalledWith(DEFAULT_SPORTS, {
+      onConflict: "name",
+      ignoreDuplicates: true,
+    });
+  });
+
+  it("surfaces Supabase errors when seeding default sports", async () => {
+    const upsert = jest.fn().mockResolvedValue({
+      data: null,
+      error: new Error("database unavailable"),
+    });
+    mockedSupabase.from.mockReturnValue({ upsert } as never);
+
+    await expect(ensureDefaultSports()).rejects.toThrow(
+      "ensureDefaultSports error: database unavailable",
+    );
   });
 
   it("lists available sports ordered by name", async () => {

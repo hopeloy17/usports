@@ -40,8 +40,9 @@ export default function ProfileScreen() {
   const [isSaving, setIsSaving] = useState(false);
 
   // State for adding or updating a sport in the "My Sports" card
-  // Controls whether the "+ Add Sport" / "Edit" sport form is expanded
+  // Controls whether the "+ Add Sport" / "Edit" sport form and its dropdown menu are expanded
   const [isSportPickerOpen, setIsSportPickerOpen] = useState(false);
+  const [isSportDropdownOpen, setIsSportDropdownOpen] = useState(false);
   const [selectedSportId, setSelectedSportId] = useState<number | null>(null);
   const [selectedSportSkill, setSelectedSportSkill] = useState<SkillLevel>("Intermediate");
   const [lookingForPlayers, setLookingForPlayers] = useState(false);
@@ -117,11 +118,13 @@ export default function ProfileScreen() {
     setSelectedSportId(firstUnsaved?.id ?? availableSports[0]?.id ?? null);
     setSelectedSportSkill("Intermediate");
     setLookingForPlayers(false);
+    setIsSportDropdownOpen(false);
     setIsSportPickerOpen(true);
   };
 
   // Closes the sport picker
   const handleCloseSportPicker = () => {
+    setIsSportDropdownOpen(false);
     setIsSportPickerOpen(false);
     setSportError(null);
   };
@@ -136,6 +139,7 @@ export default function ProfileScreen() {
     setSelectedSportId(item.sportId);
     setSelectedSportSkill(formatSkillLabel(item.skillLevel) as SkillLevel);
     setLookingForPlayers(item.isLookingForPlayers);
+    setIsSportDropdownOpen(false);
     setIsSportPickerOpen(true);
   };
 
@@ -174,8 +178,9 @@ export default function ProfileScreen() {
     router.replace("/sign-in");
   };
 
-  // Default to the first sport in the catalog if the user hasn't tapped a chip yet
+  // Default to the first sport in the catalog if the user hasn't picked one yet
   const activeSportId = selectedSportId ?? availableSports[0]?.id ?? null;
+  const activeSport = availableSports.find((sport) => sport.id === activeSportId) ?? availableSports[0];
 
   return (
     <ScrollView style={commonStyles.container} contentContainerStyle={styles.content}>
@@ -353,30 +358,65 @@ export default function ProfileScreen() {
         {/* Collapsible picker to add a new sport or update an existing sport's skill tier */}
         {isSportPickerOpen && availableSports.length > 0 && (
           <View style={styles.sportPickerForm}>
-            {/* Selectable chips for every sport in the database catalog */}
+            {/* Dropdown menu listing every sport in the database catalog */}
             <Text style={styles.label}>Select Sport</Text>
-            <View style={styles.sportChipsWrap}>
-              {availableSports.map((sport) => (
-                <Pressable
-                  key={sport.id}
-                  testID={`catalog-sport-${sport.id}`}
-                  style={[
-                    styles.sportChip,
-                    activeSportId === sport.id && styles.sportChipSelected,
-                  ]}
-                  onPress={() => setSelectedSportId(sport.id)}
-                >
-                  <Text
-                    style={[
-                      styles.sportChipText,
-                      activeSportId === sport.id && styles.sportChipTextSelected,
-                    ]}
-                  >
-                    {sport.name}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
+            <Pressable
+              testID="sport-dropdown-trigger"
+              accessibilityRole="button"
+              accessibilityLabel="Select sport"
+              accessibilityState={{ expanded: isSportDropdownOpen }}
+              style={[
+                styles.dropdownTrigger,
+                isSportDropdownOpen && styles.dropdownTriggerOpen,
+              ]}
+              onPress={() => setIsSportDropdownOpen((open) => !open)}
+            >
+              <Text style={styles.dropdownTriggerText}>
+                {activeSport?.name ?? "Choose a sport"}
+              </Text>
+              <Text style={styles.dropdownChevron}>
+                {isSportDropdownOpen ? "▴" : "▾"}
+              </Text>
+            </Pressable>
+
+            {isSportDropdownOpen && (
+              <ScrollView
+                testID="sport-dropdown-menu"
+                style={styles.dropdownMenu}
+                nestedScrollEnabled
+              >
+                {availableSports.map((sport, index) => {
+                  const isSelected = activeSportId === sport.id;
+                  return (
+                    <Pressable
+                      key={sport.id}
+                      testID={`catalog-sport-${sport.id}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isSelected }}
+                      style={[
+                        styles.dropdownOption,
+                        index > 0 && styles.dropdownOptionBorder,
+                        isSelected && styles.dropdownOptionSelected,
+                      ]}
+                      onPress={() => {
+                        setSelectedSportId(sport.id);
+                        setIsSportDropdownOpen(false);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.dropdownOptionText,
+                          isSelected && styles.dropdownOptionTextSelected,
+                        ]}
+                      >
+                        {sport.name}
+                      </Text>
+                      {isSelected && <Text style={styles.dropdownCheck}>✓</Text>}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )}
 
             {/* Skill tier selector for the chosen sport (Beginner / Intermediate / Advanced) */}
             <Text style={styles.label}>Skill Level for Sport</Text>
@@ -559,19 +599,50 @@ const styles = StyleSheet.create({
   editSportText: { fontSize: 13, fontWeight: "600", color: colors.primary },
   removeSportButton: { paddingVertical: 4, paddingHorizontal: 8 },
   removeSportText: { fontSize: 13, fontWeight: "600", color: colors.errorText },
-  // Interactive sport chips and toggles for adding or updating a profile sport
+  // Interactive sport dropdown and toggles for adding or updating a profile sport
   sportPickerForm: { gap: 8, marginTop: 4 },
-  sportChipsWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 4 },
-  sportChip: {
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 16,
+  dropdownTrigger: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: colors.inputBorder,
+    backgroundColor: colors.surface,
+    marginBottom: 4,
   },
-  sportChipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
-  sportChipText: { fontSize: 13, color: colors.textSecondary },
-  sportChipTextSelected: { color: "white", fontWeight: "600" },
+  dropdownTriggerOpen: {
+    borderColor: colors.primary,
+  },
+  dropdownTriggerText: { fontSize: 15, fontWeight: "600", color: colors.textPrimary },
+  dropdownChevron: { fontSize: 14, fontWeight: "700", color: colors.primary },
+  dropdownMenu: {
+    maxHeight: 220,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.inputBorder,
+    backgroundColor: colors.surface,
+    marginBottom: 4,
+  },
+  dropdownOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+  },
+  dropdownOptionBorder: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  dropdownOptionSelected: {
+    backgroundColor: colors.background,
+  },
+  dropdownOptionText: { fontSize: 14, color: colors.textSecondary },
+  dropdownOptionTextSelected: { color: colors.primary, fontWeight: "700" },
+  dropdownCheck: { fontSize: 14, fontWeight: "700", color: colors.primary },
   lookingToggleRow: { paddingVertical: 4 },
   buttonRow: { flexDirection: "row", gap: 8 },
   button: { flex: 1 },

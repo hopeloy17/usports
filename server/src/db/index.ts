@@ -1,4 +1,5 @@
 import { supabase } from './client'; // or './database' if you named the client file database.ts
+import { DEFAULT_SPORTS } from '../data/sports';
 import type { DatabaseEventRow } from '../repositories/eventRepository';
 
 export type NewEventRow = {
@@ -521,6 +522,19 @@ export interface UserSportRow {
     name: string;
     category: string | null;
   } | null;
+}
+
+/**
+ * Inserts any missing default sports into the sports lookup table without overwriting existing rows.
+ */
+export async function ensureDefaultSports(): Promise<void> {
+  const { error } = await supabase
+    .from("sports")
+    .upsert(DEFAULT_SPORTS, { onConflict: "name", ignoreDuplicates: true });
+
+  if (error) {
+    throw new Error(`ensureDefaultSports error: ${error.message}`);
+  }
 }
 
 /**
