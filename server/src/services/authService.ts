@@ -36,7 +36,7 @@ const ALREADY_REGISTERED = "An account with this email already exists";
 // Only used if Supabase refuses a password that passed PASSWORD_RULES (its dashboard rules
 // should match ours), so it lists every rule
 const WEAK_PASSWORD =
-  "Password is too weak. Use at least 8 characters with a capital letter, a lowercase letter, and a number";
+  "Password is too weak. Use at least 8 characters with a capital letter, a lowercase letter, a number, and a special character";
 const NOT_VERIFIED = "Please verify your email before signing in";
 const BAD_LOGIN = "Invalid email or password";
 const TOO_MANY = "Too many attempts; please wait a few minutes and try again";
@@ -53,13 +53,17 @@ const CODE_SENT = "We sent a new code to your calvin.edu inbox";
 // Worded so it doesn't reveal whether the email has an account
 const RESET_SENT = "If an account uses that email, we sent it a 6-digit code";
 const NEW_PASSWORD_REQUIRED = "Please enter a new password";
+const PASSWORD_UPDATED = "Your password has been updated";
 
 // The shortest new password accepted, counted in characters as people see them
 // (supabase/config.toml: minimum_password_length; the hosted project's setting must match)
 const MIN_PASSWORD_LENGTH = 8;
 
+// Exact symbol set checked by Supabase GoTrue for `lower_upper_letters_digits_symbols`
+const SPECIAL_CHAR_PATTERN = /[!@#$%^&*()_+\-=[\]{};':"|<>,./`~]/;
+
 // What every new password needs (supabase/config.toml: password_requirements =
-// "lower_upper_letters_digits"). Each rule's `needs` text finishes the sentence
+// "lower_upper_letters_digits_symbols"). Each rule's `needs` text finishes the sentence
 // "Password needs ...", so the message names exactly what's missing. The letters are plain A-Z and
 // a-z because that's what Supabase checks, so our check and Supabase's always agree.
 const PASSWORD_RULES: { needs: string; isMet: (password: string) => boolean }[] = [
@@ -67,6 +71,7 @@ const PASSWORD_RULES: { needs: string; isMet: (password: string) => boolean }[] 
   { needs: "a capital letter", isMet: (p) => /[A-Z]/.test(p) },
   { needs: "a lowercase letter", isMet: (p) => /[a-z]/.test(p) },
   { needs: "a number", isMet: (p) => /[0-9]/.test(p) },
+  { needs: "a special character", isMet: (p) => SPECIAL_CHAR_PATTERN.test(p) },
 ];
 
 // The confirmation code: exactly 6 digits (supabase/config.toml: otp_length = 6; the hosted
@@ -306,8 +311,51 @@ export async function requestPasswordReset(input: unknown): Promise<SignUpResult
 }
 
 /**
- * Finishes "Forgot password?": checks the 6-digit code from the reset email, saves the new
- * password, and signs the student in, so they go straight to the app.
+ * Step 1 of finishing "Forgot password?": verifies the 6-digit reset code and starts an
+ * authenticated session so the student can choose a new password (with unlimited attempts if
+ * a password breaks the rules, without consuming another code).
+ *
+ * @param input - The request body; must contain a calvin.edu `email` and 6-digit `code`
+ * @returns The student's user id and an access token for updating their password
+ * @throws ValidationError if email/code is missing or malformed, or the code is wrong/expired
+ * @throws TooManyRequestsError if Supabase's request rate limit has been hit
+ */
+export async function verifyPasswordResetCode(input: unknown): Promise<SignInResult> {
+  const email = readEmail(input);
+  const code = readCode(input);
+
+  // "recovery" is Supabase's name for a forgot-password code
+  const { user, session } = await verifyCode(email, code, "recovery");
+
+  // A student can forget their password before ever signing in, so make sure they have a profile
+  await saveProfileIfNew(user, email);
+
+  return { userId: user.id, accessToken: session.access_token };
+}
+
+/**
+ * Step 2 of finishing "Forgot password?": updates the password for the authenticated student
+ * whose reset code (or session) was already verified.
+ *
+ * @param userId - Verified user id from the Bearer access token
+ * @param input - The request body; must contain `newPassword` meeting PASSWORD_RULES
+ * @returns A confirmation message
+ * @throws ValidationError if `newPassword` is missing, too long, or breaks PASSWORD_RULES
+ */
+export async function updatePassword(userId: string, input: unknown): Promise<SignUpResult> {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new ValidationError(NEW_PASSWORD_REQUIRED);
+  }
+
+  const newPassword = readNewPassword(input);
+  await setUserPassword(userId, newPassword);
+
+  return { message: PASSWORD_UPDATED };
+}
+
+/**
+ * Finishes "Forgot password?" in a single request: checks the 6-digit code from the reset
+ * email, saves the new password, and signs the student in.
  *
  * @param input - The request body; typed unknown because it comes straight from the request.
  *   Must be an object with a text `email` (a calvin.edu address), a text `code` of 6 digits
@@ -327,9 +375,19 @@ export async function resetPassword(input: unknown): Promise<SignInResult> {
   // "recovery" is Supabase's name for a forgot-password code
   const { user, session } = await verifyCode(email, code, "recovery");
 
+  await setUserPassword(user.id, newPassword);
+
+  // A student can forget their password before ever signing in, so make sure they have a profile
+  await saveProfileIfNew(user, email);
+
+  return { userId: user.id, accessToken: session.access_token };
+}
+
+// Saves a new password for `userId` via Supabase admin API, turning weak_password into a 400
+async function setUserPassword(userId: string, newPassword: string): Promise<void> {
   // The admin call uses the server's key, so it doesn't depend on which student authClient last
   // signed in (requests from different students can overlap)
-  const { error } = await authClient.auth.admin.updateUserById(user.id, { password: newPassword });
+  const { error } = await authClient.auth.admin.updateUserById(userId, { password: newPassword });
 
   if (error) {
     if (error.code === "weak_password") {
@@ -338,11 +396,6 @@ export async function resetPassword(input: unknown): Promise<SignInResult> {
 
     throw new Error(`updateUserById failed: ${error.message}`);
   }
-
-  // A student can forget their password before ever signing in, so make sure they have a profile
-  await saveProfileIfNew(user, email);
-
-  return { userId: user.id, accessToken: session.access_token };
 }
 
 // Checks a 6-digit code from an email with Supabase: "email" for a sign-up confirmation,

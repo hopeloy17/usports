@@ -13,6 +13,8 @@ import {
   resetPassword,
   signIn,
   signUp,
+  updatePassword,
+  verifyPasswordResetCode,
 } from "../auth";
 import { ApiError } from "../errors";
 
@@ -259,6 +261,63 @@ describe("auth API client", () => {
       mockServerReply(400, { error: MISSING_RULES });
 
       await expect(resetPassword(EMAIL, CODE, "abcdefgh")).rejects.toThrow(MISSING_RULES);
+    });
+  });
+
+  // =========================================================================
+  // verifyPasswordResetCode -> POST /api/auth/password-reset-verifications
+  // =========================================================================
+  describe("verifyPasswordResetCode", () => {
+    it("posts the email and code and returns the verified user id and token", async () => {
+      mockServerReply(200, { userId: USER_ID, accessToken: "reset-token" });
+
+      await expect(verifyPasswordResetCode(EMAIL, CODE)).resolves.toEqual({
+        userId: USER_ID,
+        accessToken: "reset-token",
+      });
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        `${API_BASE_URL}/api/auth/password-reset-verifications`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: EMAIL, code: CODE }),
+        },
+      );
+    });
+
+    it("throws the server's message when the reset code is wrong or expired", async () => {
+      mockServerReply(400, { error: BAD_CODE });
+
+      await expect(verifyPasswordResetCode(EMAIL, "000000")).rejects.toThrow(BAD_CODE);
+    });
+  });
+
+  // =========================================================================
+  // updatePassword -> PUT /api/auth/password
+  // =========================================================================
+  describe("updatePassword", () => {
+    it("sends PUT /api/auth/password with the Bearer token and newPassword", async () => {
+      mockServerReply(200, { message: "Your password has been updated" });
+
+      await expect(updatePassword(NEW_PASSWORD, "reset-token")).resolves.toBe(
+        "Your password has been updated",
+      );
+      expect(globalThis.fetch).toHaveBeenCalledWith(`${API_BASE_URL}/api/auth/password`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer reset-token",
+        },
+        body: JSON.stringify({ newPassword: NEW_PASSWORD }),
+      });
+    });
+
+    it("throws the server's message when the new password breaks a rule", async () => {
+      mockServerReply(400, { error: "Password needs a special character" });
+
+      await expect(updatePassword("Password1", "reset-token")).rejects.toThrow(
+        "Password needs a special character",
+      );
     });
   });
 

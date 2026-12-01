@@ -54,7 +54,8 @@ const mockedSignUp = jest.mocked(authApi.signUp);
 const mockedConfirm = jest.mocked(authApi.confirmSignUp);
 const mockedResend = jest.mocked(authApi.resendCode);
 const mockedRequestReset = jest.mocked(authApi.requestPasswordReset);
-const mockedReset = jest.mocked(authApi.resetPassword);
+const mockedVerifyResetCode = jest.mocked(authApi.verifyPasswordResetCode);
+const mockedUpdatePassword = jest.mocked(authApi.updatePassword);
 const mockedReplace = jest.mocked(router.replace);
 
 // A valid student, reused across tests
@@ -82,7 +83,7 @@ const NEW_PASSWORD = "Brand-new-pass5";
 
 // What screen readers hear on a new-password field: the same rules the checklist shows
 const PASSWORD_HINT =
-  "Use at least 8 characters with a capital letter, a lowercase letter, and a number.";
+  "Use at least 8 characters with a capital letter, a lowercase letter, a number, and a special character.";
 
 // Added after every "we sent you an email" message: Calvin's email can take a minute to
 // deliver, and an early Resend would cancel the code that's still on its way
@@ -799,9 +800,11 @@ describe("SignInScreen: confirming with the code", () => {
 });
 
 // ===========================================================================
-// Forgot password: email a code, then type it with a new password
+// Forgot password: email a code, verify it first, then choose a new password
 // ===========================================================================
 describe("SignInScreen: forgot password", () => {
+  const VERIFIED_RESET: SignInResult = { userId: "user-1", accessToken: "reset-token" };
+
   // Opens the forgot-password step from sign-in, with the email already typed on sign-in
   async function renderAtForgotStep() {
     const screen = await renderScreen();
@@ -810,19 +813,31 @@ describe("SignInScreen: forgot password", () => {
     return screen;
   }
 
-  // Goes one step further: the code was sent, so the screen asks for it and a new password
-  async function renderAtResetStep() {
+  // Step 2: the code was sent, so the screen asks ONLY for the 6-digit reset code
+  async function renderAtResetCodeStep() {
     mockedRequestReset.mockResolvedValue(RESET_SENT);
     const screen = await renderAtForgotStep();
     await screen.pressSubmit();
     await screen.findByLabelText("Reset code");
 
-    // Type the code and the new password, found by their screen-reader labels
-    const typeCodeAndPassword = async (code: string, newPassword: string) => {
+    const typeResetCode = async (code: string) => {
       await fireEvent.changeText(screen.getByLabelText("Reset code"), code);
+    };
+    return { ...screen, typeResetCode };
+  }
+
+  // Step 3: the code was verified, so the screen asks ONLY for the new password
+  async function renderAtNewPasswordStep() {
+    mockedVerifyResetCode.mockResolvedValue(VERIFIED_RESET);
+    const screen = await renderAtResetCodeStep();
+    await screen.typeResetCode(CODE);
+    await screen.pressSubmit();
+    await screen.findByLabelText("New password");
+
+    const typeNewPassword = async (newPassword: string) => {
       await fireEvent.changeText(screen.getByLabelText("New password"), newPassword);
     };
-    return { ...screen, typeCodeAndPassword };
+    return { ...screen, typeNewPassword };
   }
 
   it("shows a Forgot password? link only when signing in", async () => {
@@ -844,30 +859,22 @@ describe("SignInScreen: forgot password", () => {
     expect(queryByLabelText("Password")).toBeNull();
   });
 
-  it("sends the code, then asks for it and a new password", async () => {
-    const { getByTestId, getByLabelText, queryByLabelText } = await renderAtResetStep();
+  it("sends the code, then asks only for the reset code before choosing a new password", async () => {
+    const { getByTestId, getByLabelText, queryByLabelText, queryByTestId } =
+      await renderAtResetCodeStep();
 
     expect(mockedRequestReset).toHaveBeenCalledWith(EMAIL);
     // The server's message is shown as-is, then the note that the email can take a minute
     expect(getByTestId("auth-notice")).toHaveTextContent(RESET_SENT, { exact: false });
     expect(getByTestId("auth-notice")).toHaveTextContent(SLOW_EMAIL_HINT, { exact: false });
-    expect(getByTestId("auth-submit")).toHaveTextContent("Save new password");
-    // The email was already given, so it isn't asked for again
-    expect(queryByLabelText("Calvin email")).toBeNull();
-    // The new password comes with the checklist
-    expect(getByTestId("password-checklist")).toBeTruthy();
-    expect(getByLabelText("New password").props.accessibilityHint).toBe(PASSWORD_HINT);
-  });
-
-  it("sets up the reset fields for autofill: the code from the email and a new password", async () => {
-    const { getByLabelText } = await renderAtResetStep();
-
+    expect(getByTestId("auth-submit")).toHaveTextContent("Verify code");
     expect(getByLabelText("Reset code").props.autoComplete).toBe("one-time-code");
     expect(getByLabelText("Reset code").props.keyboardType).toBe("number-pad");
     expect(getByLabelText("Reset code").props.maxLength).toBe(6);
-    // "new-password" lets the phone suggest a strong password and save it
-    expect(getByLabelText("New password").props.autoComplete).toBe("new-password");
-    expect(getByLabelText("New password").props.textContentType).toBe("newPassword");
+    // Email and new password are not shown on the code-verification step
+    expect(queryByLabelText("Calvin email")).toBeNull();
+    expect(queryByLabelText("New password")).toBeNull();
+    expect(queryByTestId("password-checklist")).toBeNull();
   });
 
   it("shows the server's message and stays put if the code can't be sent", async () => {
@@ -880,33 +887,73 @@ describe("SignInScreen: forgot password", () => {
     expect(getByTestId("auth-submit")).toHaveTextContent("Send code");
   });
 
-  it("saves the new password, then opens the feed signed in", async () => {
-    const signedIn: SignInResult = { userId: "user-1", accessToken: "token" };
-    mockedReset.mockResolvedValue(signedIn);
-    const { typeCodeAndPassword, pressSubmit } = await renderAtResetStep();
+  it("verifies the code, then takes the user to the new-password step with the checklist", async () => {
+    const { getByTestId, getByLabelText, queryByLabelText, queryByTestId } =
+      await renderAtNewPasswordStep();
 
-    await typeCodeAndPassword(CODE, NEW_PASSWORD);
-    await pressSubmit();
-
-    expect(mockedReset).toHaveBeenCalledWith(EMAIL, CODE, NEW_PASSWORD);
-    expect(mockSetSignedInUser).toHaveBeenCalledWith(signedIn);
-    expect(mockedReplace).toHaveBeenCalledWith("/(tabs)");
+    expect(mockedVerifyResetCode).toHaveBeenCalledWith(EMAIL, CODE);
+    // Not signed into the feed until the new password is saved
+    expect(mockSetSignedInUser).not.toHaveBeenCalled();
+    expect(mockedReplace).not.toHaveBeenCalled();
+    expect(getByTestId("auth-submit")).toHaveTextContent("Save new password");
+    expect(queryByLabelText("Reset code")).toBeNull();
+    expect(queryByTestId("auth-resend")).toBeNull();
+    // "new-password" lets the phone suggest a strong password and save it, with the 5-rule checklist
+    expect(getByLabelText("New password").props.autoComplete).toBe("new-password");
+    expect(getByLabelText("New password").props.textContentType).toBe("newPassword");
+    expect(getByLabelText("New password").props.accessibilityHint).toBe(PASSWORD_HINT);
+    expect(getByTestId("password-checklist")).toBeTruthy();
   });
 
-  it("shows the server's message for a wrong or expired code and stays on the reset step", async () => {
-    mockedReset.mockRejectedValue(new ApiError(BAD_CODE, 400));
-    const { typeCodeAndPassword, pressSubmit, findByText, getByTestId } = await renderAtResetStep();
+  it("shows the server's message for a wrong or expired code and stays on the code step", async () => {
+    mockedVerifyResetCode.mockRejectedValue(new ApiError(BAD_CODE, 400));
+    const { typeResetCode, pressSubmit, findByText, getByTestId, queryByLabelText } =
+      await renderAtResetCodeStep();
 
-    await typeCodeAndPassword("000000", NEW_PASSWORD);
+    await typeResetCode("000000");
     await pressSubmit();
 
     expect(await findByText(BAD_CODE)).toBeTruthy();
-    expect(getByTestId("auth-submit")).toHaveTextContent("Save new password");
+    expect(getByTestId("auth-submit")).toHaveTextContent("Verify code");
+    expect(queryByLabelText("New password")).toBeNull();
     expect(mockedReplace).not.toHaveBeenCalled();
   });
 
-  it("has a Resend code button that sends another reset email", async () => {
-    const { getByTestId, findByTestId } = await renderAtResetStep();
+  it("lets the user try multiple passwords after verifying the code without needing another code", async () => {
+    mockedUpdatePassword
+      .mockRejectedValueOnce(new ApiError("Password needs a special character", 400))
+      .mockRejectedValueOnce(
+        new ApiError("Password needs a capital letter and a special character", 400),
+      )
+      .mockResolvedValueOnce("Your password has been updated");
+
+    const { typeNewPassword, pressSubmit, findByText, getByTestId } =
+      await renderAtNewPasswordStep();
+
+    // First failed password attempt
+    await typeNewPassword("Password1");
+    await pressSubmit();
+    expect(await findByText("Password needs a special character")).toBeTruthy();
+    expect(getByTestId("auth-submit")).toHaveTextContent("Save new password");
+
+    // Second failed password attempt: still on new-password step, no extra verify/resend calls
+    await typeNewPassword("password1");
+    await pressSubmit();
+    expect(await findByText("Password needs a capital letter and a special character")).toBeTruthy();
+    expect(mockedVerifyResetCode).toHaveBeenCalledTimes(1);
+    expect(mockedRequestReset).toHaveBeenCalledTimes(1);
+
+    // Valid password succeeds and finishes signing in
+    await typeNewPassword(NEW_PASSWORD);
+    await pressSubmit();
+
+    expect(mockedUpdatePassword).toHaveBeenLastCalledWith(NEW_PASSWORD, VERIFIED_RESET.accessToken);
+    expect(mockSetSignedInUser).toHaveBeenCalledWith(VERIFIED_RESET);
+    expect(mockedReplace).toHaveBeenCalledWith("/(tabs)");
+  });
+
+  it("has a Resend code button on the reset-code step that sends another reset email", async () => {
+    const { getByTestId, findByTestId } = await renderAtResetCodeStep();
 
     await fireEvent.press(getByTestId("auth-resend"));
 

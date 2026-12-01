@@ -10,6 +10,10 @@ import { colors } from "../styles/common";
 // The shortest password allowed (server: MIN_PASSWORD_LENGTH)
 const MIN_PASSWORD_LENGTH = 8;
 
+// Exact symbol set checked by Supabase GoTrue for `lower_upper_letters_digits_symbols`
+// (must stay in sync with SPECIAL_CHAR_PATTERN in server/src/services/authService.ts)
+const SPECIAL_CHAR_PATTERN = /[!@#$%^&*()_+\-=[\]{};':"|<>,./`~]/;
+
 // Each rule: a short id (used in the testID), the words shown, and how to tell if it's met
 const PASSWORD_RULES: { id: string; label: string; isMet: (password: string) => boolean }[] = [
   {
@@ -21,11 +25,16 @@ const PASSWORD_RULES: { id: string; label: string; isMet: (password: string) => 
   { id: "capital", label: "A capital letter", isMet: (password) => /[A-Z]/.test(password) },
   { id: "lowercase", label: "A lowercase letter", isMet: (password) => /[a-z]/.test(password) },
   { id: "number", label: "A number", isMet: (password) => /[0-9]/.test(password) },
+  {
+    id: "special",
+    label: "A special character (e.g. !@#$%)",
+    isMet: (password) => SPECIAL_CHAR_PATTERN.test(password),
+  },
 ];
 
 // The same rules as one sentence, for the password box's screen-reader hint
 export const PASSWORD_HINT =
-  "Use at least 8 characters with a capital letter, a lowercase letter, and a number.";
+  "Use at least 8 characters with a capital letter, a lowercase letter, a number, and a special character.";
 
 /**
  * Shows every password rule with a check (met) or an empty circle (not yet).
