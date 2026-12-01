@@ -265,6 +265,15 @@ export default function CreateScreen() {
           markedDates={{
             [date]: { selected: true, selectedColor: colors.primary },
           }}
+          theme={{
+            todayTextColor: colors.primary,
+            selectedDayBackgroundColor: colors.primary,
+            selectedDayTextColor: "white",
+            arrowColor: colors.primary,
+            textDayFontWeight: "500",
+            textMonthFontWeight: "700",
+            monthTextColor: colors.textPrimary,
+          }}
         />
 
         <Text style={styles.label}>Time</Text>
@@ -465,7 +474,7 @@ const styles = StyleSheet.create({
   },
   secondaryButton: {
     backgroundColor: colors.surface,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: colors.primary,
   },
   secondaryButtonText: {
@@ -476,14 +485,14 @@ const styles = StyleSheet.create({
   errorContainer: {
     marginHorizontal: 16,
     padding: 12,
-    backgroundColor: "#FEE2E2",
-    borderColor: "#EF4444",
+    backgroundColor: colors.errorBackground,
+    borderColor: colors.errorBorder,
     borderWidth: 1,
     borderRadius: 8,
     marginBottom: 8,
   },
   errorText: {
-    color: "#B91C1C",
+    color: colors.errorText,
     fontSize: 14,
     fontWeight: "600",
   },
@@ -496,7 +505,7 @@ const styles = StyleSheet.create({
   },
   headerBackText: {
     fontSize: 16,
-    color: colors.primary,
+    color: "white",
     fontWeight: "600",
   },
   buttonContainer: {
@@ -511,9 +520,9 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 8,
     borderRadius: 8,
-    borderWidth: 0.5,
-    borderColor: '#E5E5E1',
-    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceMuted,
     alignItems: 'center',
   },
   ButtonSelected: {
@@ -523,7 +532,7 @@ const styles = StyleSheet.create({
   ButtonText: {
     fontSize: 14,
     fontWeight: '500',
-    color: '#3D3D3A',
+    color: colors.textSecondary,
   },
   ButtonTextSelected: {
     color: "white",

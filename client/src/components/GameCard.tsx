@@ -67,7 +67,7 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: colors.background,
+    borderTopColor: colors.border,
   },
-  joinPrompt: { fontSize: 14, color: colors.textMuted },
+  joinPrompt: { fontSize: 14, fontWeight: "600", color: colors.calvinMaroon },
 });
