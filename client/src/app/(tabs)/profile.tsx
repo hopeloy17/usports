@@ -1,6 +1,7 @@
 import { Link, router } from "expo-router";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { StatusBar } from "expo-status-bar";
 import { useEvents } from "../../context/EventContext";
 import {
   SKILL_LEVELS,
@@ -179,6 +180,7 @@ export default function ProfileScreen() {
 
   return (
     <ScrollView style={commonStyles.container} contentContainerStyle={styles.content}>
+      <StatusBar style="light" />
       <Text style={commonStyles.header}>Profile</Text>
 
       { /* Identity card: avatar, name, email, skill tier */ }
@@ -544,11 +546,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: colors.inputBorder,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
   },
   savedSportInfo: { flex: 1 },
   savedSportName: { fontSize: 15, fontWeight: "600", color: colors.textPrimary },
@@ -567,7 +570,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: colors.inputBorder,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceMuted,
   },
   sportChipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   sportChipText: { fontSize: 13, color: colors.textSecondary },
@@ -577,21 +581,21 @@ const styles = StyleSheet.create({
   button: { flex: 1 },
   secondaryButton: {
     backgroundColor: colors.surface,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: colors.primary,
   },
   secondaryButtonText: { color: colors.primary, fontSize: 16, fontWeight: "bold" },
   disabled: { opacity: 0.5 },
   errorContainer: {
     padding: 10,
-    backgroundColor: "#FEE2E2",
-    borderColor: "#EF4444",
+    backgroundColor: colors.errorBackground,
+    borderColor: colors.errorBorder,
     borderWidth: 1,
     borderRadius: 8,
     marginBottom: 8,
   },
   errorText: {
-    color: "#B91C1C",
+    color: colors.errorText,
     fontSize: 13,
     fontWeight: "600",
   },

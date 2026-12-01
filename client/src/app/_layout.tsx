@@ -3,6 +3,7 @@ import { EventProvider } from "../context/EventContext";
 import { ProfileProvider } from "../context/ProfileContext";
 import { EventFiltersProvider } from "../context/EventFiltersContext";
 import { PushNotificationRegistrar } from "../notifications/PushNotificationRegistrar";
+import { colors } from "../styles/common";
 
 export default function RootLayout() {
   return (
@@ -10,7 +11,14 @@ export default function RootLayout() {
       <PushNotificationRegistrar />
       <EventFiltersProvider>
         <EventProvider>
-          <Stack>
+          <Stack
+            screenOptions={{
+              headerStyle: { backgroundColor: colors.calvinMaroon },
+              headerTintColor: "white",
+              headerTitleStyle: { fontWeight: "700", color: "white" },
+              contentStyle: { backgroundColor: colors.background },
+            }}
+          >
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             {/* Full-screen sign-in with no header bar. Set here, not only inside the screen,
                 so the bar is hidden from the first frame (including the server-rendered web page) */}

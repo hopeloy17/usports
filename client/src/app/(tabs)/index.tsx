@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { StatusBar } from "expo-status-bar";
 import GameCard from "../../components/GameCard";
 import { useEvents } from "../../context/EventContext";
 import { useEventFilters } from "../../context/EventFiltersContext";
@@ -110,6 +111,7 @@ export default function EventFeedScreen() {
 
   return (
     <View style={commonStyles.container}>
+      <StatusBar style="light" />
       {/* Header measures its height so the dialog can sit right below it */}
       <View onLayout={(layoutEvent) => setHeaderHeight(layoutEvent.nativeEvent.layout.height)}>
         <Text style={commonStyles.header}>Upcoming Games</Text>
@@ -224,17 +226,33 @@ export default function EventFeedScreen() {
 
 
 const styles = StyleSheet.create({
-  filtersButton: { position: "absolute", right: 20, bottom: 22, flexDirection: "row" },
-  filtersButtonText: { fontSize: 16, fontWeight: "600", color: colors.primary },
-  backdrop: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: "rgba(0, 0, 0, 0.25)" },
+  filtersButton: {
+    position: "absolute",
+    right: 20,
+    bottom: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: colors.heroBackground,
+    borderWidth: 1,
+    borderColor: "rgba(243, 205, 0, 0.55)",
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  filtersButtonText: { fontSize: 14, fontWeight: "700", color: colors.calvinGold },
+  backdrop: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: "rgba(42, 11, 18, 0.35)" },
   dialog: {
     position: "absolute",
     left: 16,
     right: 16,
-    paddingVertical: 12,
+    paddingVertical: 14,
     gap: 8,
-    borderRadius: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
     backgroundColor: colors.surfaceTranslucent,
+    boxShadow: "0px 8px 24px rgba(42, 11, 18, 0.18)",
+    elevation: 6,
   },
   dialogLabel: { paddingHorizontal: 12, fontSize: 13, fontWeight: "600", color: colors.textSecondary },
   chipRow: { paddingHorizontal: 12, gap: 8 },
@@ -246,13 +264,13 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 14,
     borderRadius: 16,
-    borderWidth: 0.5,
+    borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surfaceMuted,
   },
   chipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   chipText: { fontSize: 14, fontWeight: "500", color: colors.textSecondary },
-  chipTextSelected: { color: "white" },
+  chipTextSelected: { color: "white", fontWeight: "600" },
   cancelledNotice: {
     marginHorizontal: 16,
     marginTop: 12,
@@ -265,7 +283,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.danger,
   },
   listContent: { padding: 16, gap: 16 },
-  emptyText: { textAlign: "center", marginTop: 32, fontSize: 16, color: "#666" },
+  emptyText: { textAlign: "center", marginTop: 32, fontSize: 16, color: colors.textMuted },
   feedback: { alignItems: "center", gap: 8, padding: 16 },
   feedbackText: { color: colors.textSecondary },
   errorText: { color: colors.danger, textAlign: "center" },

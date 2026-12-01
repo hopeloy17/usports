@@ -1,25 +1,31 @@
 import { StyleSheet } from "react-native";
 
-// Shared color palette used across screens
+// Shared Calvin University color palette used across all screens.
+// Classic Maroon (#8C2131) and Classic Gold (#F3CD00) match the 2026 Calvin brand standards PDF.
 export const colors = {
-  primary: "#0056b3",
-  background: "#F8F9FA",
-  surface: "white",
-  border: "#E9ECEF",
-  inputBorder: "#CED4DA",
-  textPrimary: "#212529",
-  textSecondary: "#495057",
-  textMuted: "#6C757D",
-  glassTint: "rgba(0, 86, 179, 0.18)",        // <- here
-  surfaceTranslucent: "rgba(255, 255, 255, 0.6)",
+  primary: "#8C2131",
+  primaryDark: "#5E1420",
+  background: "#FAF7F5",
+  surface: "#FFFFFF",
+  surfaceMuted: "#F4EFEA",
+  border: "#E6DDD8",
+  inputBorder: "#CFC4BE",
+  textPrimary: "#1E1416",
+  textSecondary: "#4D4144",
+  textMuted: "#736669",
+  glassTint: "rgba(140, 33, 49, 0.16)",
+  surfaceTranslucent: "rgba(255, 255, 255, 0.96)",
 
-  // Calvin brand (official values from the 2026 Calvin brand standards PDF).
-  // Used by the sign-in screen; switching the whole app's primary color is a team decision.
-  calvinMaroon: "#8C2131",     // Classic Maroon: primary actions, links, focus rings
+  // Calvin brand accents & tinted surfaces
+  calvinMaroon: "#8C2131",     // Classic Maroon: primary actions, headers, links, focus rings
   calvinGold: "#F3CD00",       // Classic Gold: accents only (fails contrast as text on white)
-  heroBackground: "#2A0B12",   // Deep maroon behind the sign-in hero
-  // Input borders need 3:1 contrast with white (WCAG 1.4.11); inputBorder (#CED4DA) is only ~1.5:1
-  inputBorderStrong: "#868E96",
+  heroBackground: "#2A0B12",   // Deep maroon behind hero headers and dark pills
+  maroonTint: "#FDF2F4",       // Soft maroon tint for status/highlight cards
+  maroonBorder: "#ECCAD0",     // Border matching maroonTint
+  goldTint: "#FEF8D6",         // Soft gold tint for accent pills (pair with primaryDark text)
+  goldBorder: "#E5C100",       // Border matching goldTint
+  // Input borders need 3:1 contrast with white (WCAG 1.4.11); inputBorder is softer for secondary outlines
+  inputBorderStrong: "#867D78",
 
   // Message boxes: tinted background, border in the same hue, dark text (all >= 4.5:1)
   errorBackground: "#FEE2E2",
@@ -29,11 +35,11 @@ export const colors = {
   successBorder: "#22C55E",
   successText: "#166534",
 
-  // Alerts and information modals
-  success: "#35DC46",
-  danger: "#DC3545",
-  caution: "#DC7535",
-  information: "#3835DC"
+  // Alerts and status pills (high contrast with white text)
+  success: "#16794C",
+  danger: "#C81E2B",
+  caution: "#B45309",
+  information: "#4A5568",
 };
 
 // The three states a game can be in; the server decides which one applies
@@ -54,19 +60,22 @@ export const commonStyles = StyleSheet.create({
   header: {
     fontSize: 24,
     fontWeight: "bold",
+    color: "white",
     padding: 20,
     paddingTop: 60,
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    backgroundColor: colors.calvinMaroon,
+    borderBottomWidth: 3,
+    borderBottomColor: colors.calvinGold,
   },
 
   // Any card that is shown in the app
   card: {
     backgroundColor: colors.surface,
     padding: 16,
-    borderRadius: 12,
-    boxShadow: "0px 2px 3.84px rgba(0, 0, 0, 0.25)",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    boxShadow: "0px 3px 10px rgba(42, 11, 18, 0.08)",
     elevation: 2,
   },
 
@@ -87,18 +96,21 @@ export const commonStyles = StyleSheet.create({
   sportText: { fontSize: 18, fontWeight: "bold", color: colors.textPrimary },
   skillBadge: {
     fontSize: 12,
-    backgroundColor: colors.border,
-    paddingHorizontal: 8,
+    fontWeight: "600",
+    backgroundColor: colors.goldTint,
+    borderWidth: 1,
+    borderColor: colors.goldBorder,
+    paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 12,
     overflow: "hidden",
-    color: colors.textSecondary,
+    color: colors.primaryDark,
   },
   detailText: { fontSize: 14, color: colors.textSecondary },
-  headcountText: { fontSize: 14, fontWeight: "600", color: colors.primary },
+  headcountText: { fontSize: 14, fontWeight: "700", color: colors.primary },
   button: {
     backgroundColor: colors.primary,
-    padding: 12,
+    padding: 14,
     borderRadius: 12,
     alignItems: "center",
   },
