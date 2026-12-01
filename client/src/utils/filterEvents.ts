@@ -15,9 +15,25 @@ export function toLocalDateString(dateTime: string): string {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-// Returns only the events that match every filter that is set
-export function filterEvents(events: Event[], filters: EventFilters): Event[] {
+// Returns true if the game's start time has already passed (or is invalid)
+export function hasEventPassed(event: Event, now: Date = new Date()): boolean {
+  const startTime = Date.parse(event.dateTime);
+  return Number.isNaN(startTime) || startTime < now.getTime();
+}
+
+// Returns true if the game should be shown to students (not cancelled and not in the past)
+export function isUpcomingActiveEvent(event: Event, now: Date = new Date()): boolean {
+  return event.status !== "cancelled" && !hasEventPassed(event, now);
+}
+
+// Returns only upcoming, non-cancelled events that match every filter that is set
+export function filterEvents(
+  events: Event[],
+  filters: EventFilters,
+  now: Date = new Date(),
+): Event[] {
   return events.filter((event) =>
+    isUpcomingActiveEvent(event, now) &&
     (!filters.sport || event.sport.toLowerCase() === filters.sport.toLowerCase()) &&
     (!filters.skillLevel || event.skillLevel === filters.skillLevel) &&
     (!filters.date || toLocalDateString(event.dateTime) === filters.date)
