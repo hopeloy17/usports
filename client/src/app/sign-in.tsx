@@ -15,9 +15,11 @@ import {
   confirmSignUp,
   requestPasswordReset,
   resendCode,
-  resetPassword,
   signIn,
   signUp,
+  type SignInResult,
+  updatePassword,
+  verifyPasswordResetCode,
 } from "../api/auth";
 import { ApiError } from "../api/errors";
 import { uploadProfilePhotoApi } from "../api/profile";
@@ -44,8 +46,9 @@ import { faEye, faEyeSlash } from "@fortawesome/free-solid-svg-icons";
 // USports mark on top; the form sits on a white bottom sheet
 
 // The steps this screen can show: sign in, create an account, type the emailed confirmation
-// code, ask for a forgot-password code ("forgot"), or type that code with a new password ("reset")
-type Mode = "signIn" | "signUp" | "confirm" | "forgot" | "reset";
+// code, ask for a forgot-password code ("forgot"), verify that reset code ("resetCode"),
+// or choose a new password once the code is verified ("reset")
+type Mode = "signIn" | "signUp" | "confirm" | "forgot" | "resetCode" | "reset";
 
 // Which text field has focus (drives the maroon focus ring), or null for none
 type Field = "firstName" | "email" | "password" | "code" | null;
@@ -81,6 +84,14 @@ const MODE_TEXT = {
     subtitle: "Enter your Calvin email and we'll send you a 6-digit code.",
     submit: "Send code",
     submitting: "Sending...",
+    togglePrompt: "Remembered it?",
+    toggleLink: "Sign in",
+  },
+  resetCode: {
+    title: "Enter reset code",
+    subtitle: "", // built from the email instead (see `subtitle` below)
+    submit: "Verify code",
+    submitting: "Verifying...",
     togglePrompt: "Remembered it?",
     toggleLink: "Sign in",
   },
@@ -122,7 +133,10 @@ export default function SignInScreen() {
   const [firstName, setFirstName] = useState(""); // only asked for when creating an account
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [code, setCode] = useState(""); // the 6-digit code, at the confirm step
+  const [code, setCode] = useState(""); // the 6-digit code, at the confirm or resetCode step
+  // Verified session returned after checking the reset code; kept until the new password is saved
+  // so invalid password attempts never burn the one-time code
+  const [verifiedResetSession, setVerifiedResetSession] = useState<SignInResult | null>(null);
   // Optional profile photo chosen while creating an account; uploaded once the code is confirmed
   const [photo, setPhoto] = useState<PickedPhoto | null>(null);
 
@@ -155,16 +169,16 @@ export default function SignInScreen() {
   const text = MODE_TEXT[mode];
   // The code steps say which inbox to check, so a typo in the email is easy to spot
   const subtitle =
-    mode === "confirm"
+    mode === "confirm" || mode === "resetCode"
       ? `We sent a 6-digit code to ${email.trim()}.`
       : mode === "reset"
-        ? `Type the code we sent to ${email.trim()} and choose a new password.`
+        ? `Choose a new password for ${email.trim()}.`
         : text.subtitle;
 
   // Which fields each step shows. The code steps don't ask for the email again (it's in the subtitle)
   const asksEmail = mode === "signIn" || mode === "signUp" || mode === "forgot";
   const asksPassword = mode === "signIn" || mode === "signUp" || mode === "reset";
-  const asksCode = mode === "confirm" || mode === "reset";
+  const asksCode = mode === "confirm" || mode === "resetCode";
   // Creating an account and resetting both choose a NEW password: rules checklist + autofill hint
   const isNewPassword = mode === "signUp" || mode === "reset";
 
@@ -204,15 +218,29 @@ export default function SignInScreen() {
         setSignedInUser(confirmed);
         router.replace("/(tabs)");
       } else if (mode === "forgot") {
-        // Code sent: go to the reset step (the email stays, since that's where the code went)
+        // Code sent: go to the code verification step first (before asking for a new password)
         setNotice(`${await requestPasswordReset(email)}\n${SLOW_EMAIL_HINT}`);
+        setMode("resetCode");
+        setCode("");
+        setPassword("");
+        setVerifiedResetSession(null);
+      } else if (mode === "resetCode") {
+        // Verify the 6-digit code first so bad password attempts never waste the code
+        const verified = await verifyPasswordResetCode(email, code);
+        setVerifiedResetSession(verified);
         setMode("reset");
         setCode("");
         setPassword("");
+        setNotice("Code verified. Choose a new password below.");
       } else {
-        // Right code + a good new password: the server saves it and signs the student in
-        const signedIn = await resetPassword(email, code, password);
-        setSignedInUser(signedIn);
+        if (!verifiedResetSession) {
+          setMode("forgot");
+          setErrorMessage("Please request and verify a reset code first.");
+          return;
+        }
+        await updatePassword(password, verifiedResetSession.accessToken);
+        setSignedInUser(verifiedResetSession);
+        setVerifiedResetSession(null);
         router.replace("/(tabs)");
       }
     } catch (err) {
@@ -223,6 +251,13 @@ export default function SignInScreen() {
         setNotice(NEEDS_CODE);
         return; // `finally` still runs
       }
+      if (mode === "reset" && err instanceof ApiError && err.status === 401) {
+        setVerifiedResetSession(null);
+        setMode("forgot");
+        setPassword("");
+        setErrorMessage("Your reset session expired. Please request a new code.");
+        return;
+      }
       // The API functions throw the server's own message (e.g. "That code is wrong...")
       setErrorMessage(err instanceof Error ? err.message : "Something went wrong. Please try again.");
     } finally {
@@ -230,7 +265,7 @@ export default function SignInScreen() {
     }
   };
 
-  // "Resend code": asks the server for a new email (a reset email at the reset step, otherwise a
+  // "Resend code": asks the server for a new email (a reset email at the resetCode step, otherwise a
   // confirmation email), then says so
   const handleResend = async () => {
     if (isSubmitting) return;
@@ -240,7 +275,7 @@ export default function SignInScreen() {
     setIsSubmitting(true);
 
     try {
-      const message = await (mode === "reset" ? requestPasswordReset(email) : resendCode(email));
+      const message = await (mode === "resetCode" ? requestPasswordReset(email) : resendCode(email));
       setNotice(`${message}\n${SLOW_EMAIL_HINT}`);
     } catch (err) {
       // e.g. "Too many attempts..." when asked again within about a minute
@@ -250,10 +285,11 @@ export default function SignInScreen() {
     }
   };
 
-  // The link under the button: sign in <-> create account, and from the code step back to
-  // sign in. Old messages no longer apply
+  // The link under the button: sign in <-> create account, and from the code/reset steps back to
+  // sign in. Old messages and reset state no longer apply
   const toggleMode = () => {
     setMode(mode === "signIn" ? "signUp" : "signIn");
+    setVerifiedResetSession(null);
     setErrorMessage(null);
     setNotice(null);
   };
@@ -263,6 +299,8 @@ export default function SignInScreen() {
   const openForgotPassword = () => {
     setMode("forgot");
     setPassword("");
+    setCode("");
+    setVerifiedResetSession(null);
     setErrorMessage(null);
     setNotice(null);
   };
@@ -350,15 +388,15 @@ export default function SignInScreen() {
               <PhotoPickerField name={firstName} photo={photo} onChange={setPhoto} disabled={isSubmitting} />
             )}
 
-            {/* Code steps (confirming an account, or resetting a password): the email it was sent
+            {/* Code steps (confirming an account, or verifying a reset code): the email it was sent
                 to is in the subtitle above. Number keypad; "one-time code" lets the phone offer
                 the code from the email */}
             {asksCode && (
               <View style={styles.field}>
-                <Text style={styles.label}>{mode === "reset" ? "Reset code" : "Confirmation code"}</Text>
+                <Text style={styles.label}>{mode === "resetCode" ? "Reset code" : "Confirmation code"}</Text>
                 <TextInput
                   testID="auth-code"
-                  accessibilityLabel={mode === "reset" ? "Reset code" : "Confirmation code"}
+                  accessibilityLabel={mode === "resetCode" ? "Reset code" : "Confirmation code"}
                   style={[styles.input, focusedField === "code" && styles.inputFocused]}
                   value={code}
                   onChangeText={setCode}
@@ -368,10 +406,8 @@ export default function SignInScreen() {
                   autoComplete="one-time-code"
                   textContentType="oneTimeCode"
                   maxLength={6}
-                  // Reset: "next" moves on to the new password; confirm: "go" confirms, like the button
-                  returnKeyType={mode === "reset" ? "next" : "go"}
-                  submitBehavior={mode === "reset" ? "submit" : undefined}
-                  onSubmitEditing={mode === "reset" ? () => passwordRef.current?.focus() : handleSubmit}
+                  returnKeyType="go"
+                  onSubmitEditing={handleSubmit}
                   onFocus={() => setFocusedField("code")}
                   onBlur={() => setFocusedField(null)}
                 />

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { getRequestUserId } from "../auth/requestUser";
 import {
   confirmSignUp,
   requestPasswordReset,
@@ -6,6 +7,8 @@ import {
   resetPassword,
   signInStudent,
   signUpStudent,
+  updatePassword,
+  verifyPasswordResetCode,
 } from "../services/authService";
 
 // Like profileRoutes: routes only translate HTTP into service calls. The sign-up rules
@@ -45,6 +48,20 @@ router.post("/confirmation-emails", async (request, response) => {
 // Body: { email }. Replies 200 { message }, the same whether or not the email has an account.
 router.post("/password-reset-emails", async (request, response) => {
   response.status(200).json(await requestPasswordReset(request.body));
+});
+
+// POST /api/auth/password-reset-verifications -> verify the 6-digit reset code first so the
+// user can then try as many new passwords as needed without needing a fresh code.
+// Body: { email, code }. Replies 200 { userId, accessToken }.
+router.post("/password-reset-verifications", async (request, response) => {
+  response.status(200).json(await verifyPasswordResetCode(request.body));
+});
+
+// PUT /api/auth/password -> save a new password for the authenticated user (e.g. after verifying
+// a reset code). Body: { newPassword }. Replies 200 { message }.
+router.put("/password", async (request, response) => {
+  const userId = await getRequestUserId(request);
+  response.status(200).json(await updatePassword(userId, request.body));
 });
 
 // POST /api/auth/password-resets -> check the reset code, save the new password, and sign in.
