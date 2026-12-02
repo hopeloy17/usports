@@ -34,13 +34,20 @@ jest.mock("expo-image", () => {
 
 const mockedPickPhoto = jest.mocked(pickProfilePhoto);
 
+function daysFromNow(days: number, hour: number): string {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  date.setHours(hour, 0, 0, 0);
+  return date.toISOString();
+}
+
 const mockServerEvents: eventApi.ServerEvent[] = [
   {
     id: "1",
     name: "John D.'s Basketball Game",
     sport: "Basketball",
     venue: "Spoelhof Fieldhouse",
-    dateTime: "2026-10-10T19:00:00.000Z",
+    dateTime: daysFromNow(1, 19),
     joinedCount: 6,
     minPlayers: 10,
     skillLevel: "Intermediate",
@@ -60,7 +67,7 @@ const mockServerEvents: eventApi.ServerEvent[] = [
     name: "Alex B.'s Soccer Game",
     sport: "Soccer",
     venue: "Gainey Athletic Complex",
-    dateTime: "2026-10-11T17:30:00.000Z",
+    dateTime: daysFromNow(2, 17),
     joinedCount: 2,
     minPlayers: 14,
     skillLevel: "Beginner",
@@ -225,6 +232,34 @@ describe("ProfileScreen", () => {
 
     expect(await findByText("Basketball")).toBeTruthy();
     expect(await findByText("📍 Spoelhof Fieldhouse")).toBeTruthy();
+  });
+
+  it("hides past games and cancelled games from My Games", async () => {
+    (eventApi.fetchEvents as jest.Mock).mockResolvedValue([
+      { ...mockServerEvents[0], roster: [...mockServerEvents[0].roster, "You"] },
+      {
+        ...mockServerEvents[1],
+        id: "3",
+        sport: "Tennis",
+        venue: "Huizenga Tennis Courts",
+        dateTime: daysFromNow(-1, 18),
+        roster: ["Alex B.", "You"],
+      },
+      {
+        ...mockServerEvents[1],
+        id: "4",
+        sport: "Volleyball",
+        venue: "Van Noord Arena",
+        status: "cancelled",
+        roster: ["Alex B.", "You"],
+      },
+    ]);
+
+    const { findByText, queryByText } = await renderWithProviders(<ProfileScreen />);
+
+    expect(await findByText("📍 Spoelhof Fieldhouse")).toBeTruthy();
+    expect(queryByText("📍 Huizenga Tennis Courts")).toBeNull();
+    expect(queryByText("📍 Van Noord Arena")).toBeNull();
   });
 
   it("has a Sign out button that forgets the student and goes back to the sign-in screen", async () => {

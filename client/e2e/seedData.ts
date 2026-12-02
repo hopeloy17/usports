@@ -4,8 +4,8 @@ import { ServerEvent } from "../src/api/events";
 // server starts with (server/src/data/events.ts). Dates are relative to "now"
 // so the games never go stale. Swap this file for the real seed when #58 lands.
 export function getSeedEvents(): ServerEvent[] {
-  const today = new Date();
-  today.setHours(19, 0, 0, 0);
+  // Keep both seeded games in the future regardless of time of day
+  const firstGame = new Date(Date.now() + 2 * 60 * 60 * 1000);
 
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
@@ -17,7 +17,7 @@ export function getSeedEvents(): ServerEvent[] {
       name: "John D.'s Basketball Game",
       sport: "Basketball",
       venue: "Spoelhof Fieldhouse",
-      dateTime: today.toISOString(),
+      dateTime: firstGame.toISOString(),
       joinedCount: 6,
       minPlayers: 10,
       skillLevel: "Intermediate",

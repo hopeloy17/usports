@@ -48,8 +48,16 @@ describe("student journey", () => {
     expect(app.getByTestId("profile-name")).toHaveTextContent("Taylor");
 
     // --- ...hosts a soccer game for 2 players ---
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const tomorrowDate = `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}`;
+
     await act(async () => router.push("/host"));
     await press(app.getByTestId("sport-option-Soccer"));
+    await act(async () => {
+      fireEvent(app.getByTestId("event-calendar"), "dayPress", { dateString: tomorrowDate });
+    });
     await fireEvent.changeText(app.getByTestId("min-players-input"), "2");
     await press(app.getByTestId("create-game-button"));
 

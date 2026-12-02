@@ -6,7 +6,7 @@ import { useEvents } from "../../context/EventContext";
 import { useEventFilters } from "../../context/EventFiltersContext";
 import { SKILL_LEVELS, SkillLevel } from "../../context/ProfileContext";
 import { colors, commonStyles } from "../../styles/common";
-import { filterEvents, toLocalDateString } from "../../utils/filterEvents";
+import { filterEvents, hasEventPassed, isUpcomingActiveEvent, toLocalDateString } from "../../utils/filterEvents";
 
 type FilterOption = { label: string; value: string };
 
@@ -80,18 +80,21 @@ export default function EventFeedScreen() {
   const [isFilterDialogOpen, setIsFilterDialogOpen] = useState(false);
   const [headerHeight, setHeaderHeight] = useState(0);
 
-  // Only offer sports that currently have games
+  // Only offer sports that currently have upcoming, non-cancelled games
   const sportOptions = useMemo(
-    () => toFilterOptions([...new Set(events.map((event) => event.sport))].sort()),
+    () =>
+      toFilterOptions(
+        [...new Set(events.filter((event) => isUpcomingActiveEvent(event)).map((event) => event.sport))].sort(),
+      ),
     [events],
   );
   // Built once per visit. Written as an arrow function because React's compiler (and its lint
   // rule) needs the function given to useMemo to be written out right here
   const dateOptions = useMemo(() => getUpcomingDateOptions(), []);
   const filteredEvents = filterEvents(events, filters);
-  // Games the student joined that the host has since cancelled
+  // Upcoming games the student joined that the host has since cancelled
   const cancelledJoinedGames = events.filter(
-    (event) => event.isJoinedByMe && event.status === "cancelled",
+    (event) => event.isJoinedByMe && event.status === "cancelled" && !hasEventPassed(event),
   );
   const activeFilterCount = [filters.sport, filters.skillLevel, filters.date].filter(Boolean).length;
   const filtersButtonText = activeFilterCount > 0 ? `Filters (${activeFilterCount})` : "Filters";

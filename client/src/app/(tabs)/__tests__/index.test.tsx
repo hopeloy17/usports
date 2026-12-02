@@ -7,13 +7,21 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
 
 jest.mock("../../../api/events");
 
+// Builds a dateTime a number of days from today, in local time
+function daysFromNow(days: number, hour: number): string {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  date.setHours(hour, 0, 0, 0);
+  return date.toISOString();
+}
+
 const mockServerEvents: eventApi.ServerEvent[] = [
   {
     id: "1",
     name: "John D.'s Basketball Game",
     sport: "Basketball",
     venue: "Spoelhof Fieldhouse",
-    dateTime: "2026-10-10T19:00:00.000Z",
+    dateTime: daysFromNow(2, 19),
     joinedCount: 6,
     minPlayers: 10,
     skillLevel: "Intermediate",
@@ -33,7 +41,7 @@ const mockServerEvents: eventApi.ServerEvent[] = [
     name: "Alex B.'s Soccer Game",
     sport: "Soccer",
     venue: "Gainey Athletic Complex",
-    dateTime: "2026-10-11T17:30:00.000Z",
+    dateTime: daysFromNow(1, 17),
     joinedCount: 2,
     minPlayers: 14,
     skillLevel: "Beginner",
@@ -119,7 +127,7 @@ describe("EventFeedScreen", () => {
   });
 });
 
-describe("EventFeedScreen cancellation notice", () => {
+describe("EventFeedScreen cancellation and visibility", () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
@@ -127,22 +135,25 @@ describe("EventFeedScreen cancellation notice", () => {
   // The feed treats the signed-in student as "You" when there is no ProfileProvider
   const joinedAndCancelled = { ...mockServerEvents[0], status: "cancelled" as const, roster: ["John D.", "You"] };
 
-  it("tells the student when a game they joined was cancelled", async () => {
+  it("tells the student when an upcoming game they joined was cancelled, without showing its card in the feed", async () => {
     (eventApi.fetchEvents as jest.Mock).mockResolvedValue([joinedAndCancelled]);
-    const { findByTestId } = await renderWithProvider(<EventFeedScreen />);
+    const { findByTestId, queryByTestId } = await renderWithProvider(<EventFeedScreen />);
 
     expect(await findByTestId("cancelled-notice")).toHaveTextContent(
       "A game you joined was cancelled: John D.'s Basketball Game",
     );
+    expect(queryByTestId("game-card-1")).toBeNull();
   });
 
-  it("stays quiet about cancelled games the student did not join", async () => {
+  it("stays quiet about cancelled games the student did not join and hides them from the feed", async () => {
     (eventApi.fetchEvents as jest.Mock).mockResolvedValue([
       { ...joinedAndCancelled, roster: ["John D."] },
+      mockServerEvents[1],
     ]);
-    const { findByText, queryByTestId } = await renderWithProvider(<EventFeedScreen />);
+    const { findByText, queryByText, queryByTestId } = await renderWithProvider(<EventFeedScreen />);
 
-    await findByText("📍 Spoelhof Fieldhouse");
+    await findByText("📍 Gainey Athletic Complex");
+    expect(queryByText("📍 Spoelhof Fieldhouse")).toBeNull();
     expect(queryByTestId("cancelled-notice")).toBeNull();
   });
 
@@ -155,15 +166,39 @@ describe("EventFeedScreen cancellation notice", () => {
     await findByText("📍 Spoelhof Fieldhouse");
     expect(queryByTestId("cancelled-notice")).toBeNull();
   });
-});
 
-// Builds a dateTime a number of days from today, in local time
-function daysFromNow(days: number, hour: number): string {
-  const date = new Date();
-  date.setDate(date.getDate() + days);
-  date.setHours(hour, 0, 0, 0);
-  return date.toISOString();
-}
+  it("hides games that have already passed from the feed and sport filter options", async () => {
+    const pastGame: eventApi.ServerEvent = {
+      ...mockServerEvents[0],
+      id: "3",
+      name: "Past Tennis Game",
+      sport: "Tennis",
+      venue: "Huizenga Tennis Courts",
+      dateTime: daysFromNow(-1, 18),
+    };
+    const pastCancelledJoined: eventApi.ServerEvent = {
+      ...pastGame,
+      id: "4",
+      status: "cancelled",
+      roster: ["John D.", "You"],
+    };
+    (eventApi.fetchEvents as jest.Mock).mockResolvedValue([
+      mockServerEvents[1],
+      pastGame,
+      pastCancelledJoined,
+    ]);
+
+    const { findByText, findByLabelText, queryByText, queryByLabelText, queryByTestId } =
+      await renderWithProvider(<EventFeedScreen />);
+
+    await findByText("📍 Gainey Athletic Complex");
+    expect(queryByText("📍 Huizenga Tennis Courts")).toBeNull();
+    expect(queryByTestId("cancelled-notice")).toBeNull();
+
+    await fireEvent.press(await findByLabelText("Open filters"));
+    expect(queryByLabelText("Filter by sport: Tennis")).toBeNull();
+  });
+});
 
 describe("EventFeedScreen filters", () => {
   beforeEach(() => {
@@ -233,7 +268,7 @@ describe("EventFeedScreen filters", () => {
 
   it("shows only games on the selected date", async () => {
     (eventApi.fetchEvents as jest.Mock).mockResolvedValue([
-      { ...mockServerEvents[0], dateTime: daysFromNow(0, 19) },
+      { ...mockServerEvents[0], dateTime: daysFromNow(2, 19) },
       { ...mockServerEvents[1], dateTime: daysFromNow(1, 17) },
     ]);
     const { findByLabelText, findByText, queryByText } = await renderWithProvider(
@@ -313,7 +348,7 @@ describe("EventFeedScreen filters", () => {
   // The issue's "Done when": Basketball, Beginner and Tomorrow picked, then Clear all
   it("clears every filter at once and reloads the full game list", async () => {
     (eventApi.fetchEvents as jest.Mock).mockResolvedValue([
-      { ...mockServerEvents[0], dateTime: daysFromNow(0, 19) },
+      { ...mockServerEvents[0], dateTime: daysFromNow(2, 19) },
       { ...mockServerEvents[1], dateTime: daysFromNow(1, 17) },
     ]);
     const { findByLabelText, findByText, queryByLabelText } = await renderWithProvider(

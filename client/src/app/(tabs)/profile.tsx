@@ -11,6 +11,7 @@ import {
 import GameCard from "../../components/GameCard";
 import Avatar from "../../components/Avatar";
 import { colors, commonStyles } from "../../styles/common";
+import { isUpcomingActiveEvent } from "../../utils/filterEvents";
 import { pickProfilePhoto } from "../../utils/pickProfilePhoto";
 
 // Capitalizes a database lowercase skill tier ("intermediate") for display ("Intermediate")
@@ -54,9 +55,9 @@ export default function ProfileScreen() {
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [isSavingPhoto, setIsSavingPhoto] = useState(false);
 
-  // Filter campus events down to games this student has joined
+  // Filter campus events down to upcoming, non-cancelled games this student has joined
   // (the avatar's letter now comes from the Avatar component)
-  const myGames = events.filter((e) => e.isJoinedByMe);
+  const myGames = events.filter((e) => e.isJoinedByMe && isUpcomingActiveEvent(e));
 
   // Opens the inline identity editor populated with the student's current name and skill tier
   const startEditing = () => {
