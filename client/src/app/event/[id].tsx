@@ -38,7 +38,7 @@ export default function EventDetailsScreen() {
         title: `${event.sport} Game`,
         headerRight: () => (
           <Pressable onPress={() => router.dismiss()} accessibilityRole="button" accessibilityLabel="Close">
-            <FontAwesomeIcon icon={faXmark} size={20} />
+            <FontAwesomeIcon icon={faXmark} size={20} color="white" />
           </Pressable>
         ),
       }} />
@@ -147,20 +147,20 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   statusCard: {
-    backgroundColor: "#E6F2FF",
+    backgroundColor: colors.maroonTint,
     padding: 16,
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: "#CCE5FF",
+    borderColor: colors.maroonBorder,
   },
   statusTitle: {
     fontSize: 16,
-    fontWeight: "600",
-    color: "#004085",
+    fontWeight: "700",
+    color: colors.primaryDark,
     marginBottom: 4,
   },
   statusText: { fontSize: 18, fontWeight: "bold", color: colors.primary },
-  warningText: { fontSize: 14, color: "#856404", marginTop: 8 },
+  warningText: { fontSize: 14, fontWeight: "500", color: colors.caution, marginTop: 8 },
   joinButton: { padding: 16 },
   leaveButton: {
     backgroundColor: colors.surface,
@@ -173,10 +173,12 @@ const styles = StyleSheet.create({
   errorText: { color: colors.danger, textAlign: "center" },
   rosterSection: { marginTop: 10 },
   rosterItem: {
-    padding: 12,
+    padding: 14,
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
+    borderLeftWidth: 3,
+    borderLeftColor: colors.calvinGold,
   },
-  rosterName: { fontSize: 16, color: colors.textSecondary },
+  rosterName: { fontSize: 16, color: colors.textSecondary, fontWeight: "500" },
 });

@@ -94,6 +94,39 @@ export async function requestPasswordReset(email: string): Promise<string> {
 }
 
 /**
+ * Step 1 of finishing "Forgot password?": verifies the 6-digit reset code and returns a
+ * session token so the student can choose a new password with unlimited tries.
+ *
+ * @param email - The account's email, exactly as typed
+ * @param code - The 6-digit code from the reset email
+ * @returns The student's user id and an access token for updating their password
+ */
+export async function verifyPasswordResetCode(email: string, code: string): Promise<SignInResult> {
+  return (await requestJson("/api/auth/password-reset-verifications", "POST", {
+    email,
+    code,
+  })) as SignInResult;
+}
+
+/**
+ * Step 2 of finishing "Forgot password?": saves the new password using the verified reset
+ * session token. Can be retried as many times as needed if the new password breaks a rule.
+ *
+ * @param newPassword - The new password exactly as typed (the server checks the password rules)
+ * @param accessToken - Access token returned by verifyPasswordResetCode
+ * @returns The server's confirmation message
+ */
+export async function updatePassword(newPassword: string, accessToken: string): Promise<string> {
+  const body = (await requestJson(
+    "/api/auth/password",
+    "PUT",
+    { newPassword },
+    accessToken,
+  )) as { message: string };
+  return body.message;
+}
+
+/**
  * Finishes "Forgot password?": sends the code from the reset email and the new password. On
  * success the server saves the password and signs the student in, so the app can open the feed.
  *
@@ -115,12 +148,24 @@ export async function resetPassword(
 // Sends the given fields as JSON to a server path and returns the parsed reply.
 // Shared by every function above because the request and error handling are identical.
 async function postJson(path: string, fields: Record<string, string>): Promise<unknown> {
+  return requestJson(path, "POST", fields);
+}
+
+async function requestJson(
+  path: string,
+  method: "POST" | "PUT",
+  fields: Record<string, string>,
+  accessToken?: string,
+): Promise<unknown> {
   let response: Response;
 
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
       body: JSON.stringify(fields),
     });
   } catch {

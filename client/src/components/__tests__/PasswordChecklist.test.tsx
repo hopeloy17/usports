@@ -16,6 +16,7 @@ describe("PasswordChecklist", () => {
     expect(getByText("A capital letter")).toBeTruthy();
     expect(getByText("A lowercase letter")).toBeTruthy();
     expect(getByText("A number")).toBeTruthy();
+    expect(getByText("A special character (e.g. !@#$%)")).toBeTruthy();
   });
 
   it("shows no rule as done before anything is typed", async () => {
@@ -25,29 +26,42 @@ describe("PasswordChecklist", () => {
     expect(getByTestId("password-rule-capital").props.accessibilityLabel).toBe(notYet("A capital letter"));
     expect(getByTestId("password-rule-lowercase").props.accessibilityLabel).toBe(notYet("A lowercase letter"));
     expect(getByTestId("password-rule-number").props.accessibilityLabel).toBe(notYet("A number"));
+    expect(getByTestId("password-rule-special").props.accessibilityLabel).toBe(notYet("A special character (e.g. !@#$%)"));
   });
 
   it("marks only the rules the password meets as done", async () => {
-    // 8 lowercase letters: long enough and has a lowercase letter, but no capital and no number
+    // 8 lowercase letters: long enough and has a lowercase letter, but no capital, number, or special char
     const { getByTestId } = await render(<PasswordChecklist password="abcdefgh" />);
 
     expect(getByTestId("password-rule-length").props.accessibilityLabel).toBe(done("At least 8 characters"));
     expect(getByTestId("password-rule-capital").props.accessibilityLabel).toBe(notYet("A capital letter"));
     expect(getByTestId("password-rule-lowercase").props.accessibilityLabel).toBe(done("A lowercase letter"));
     expect(getByTestId("password-rule-number").props.accessibilityLabel).toBe(notYet("A number"));
+    expect(getByTestId("password-rule-special").props.accessibilityLabel).toBe(notYet("A special character (e.g. !@#$%)"));
   });
 
-  it("marks every rule as done for a password that meets them all", async () => {
+  it("does not mark the special character rule done when only letters and numbers are present", async () => {
     const { getByTestId } = await render(<PasswordChecklist password="Abcdefg1" />);
 
     expect(getByTestId("password-rule-length").props.accessibilityLabel).toBe(done("At least 8 characters"));
     expect(getByTestId("password-rule-capital").props.accessibilityLabel).toBe(done("A capital letter"));
     expect(getByTestId("password-rule-lowercase").props.accessibilityLabel).toBe(done("A lowercase letter"));
     expect(getByTestId("password-rule-number").props.accessibilityLabel).toBe(done("A number"));
+    expect(getByTestId("password-rule-special").props.accessibilityLabel).toBe(notYet("A special character (e.g. !@#$%)"));
+  });
+
+  it("marks every rule as done for a password that meets them all", async () => {
+    const { getByTestId } = await render(<PasswordChecklist password="Abcdef1!" />);
+
+    expect(getByTestId("password-rule-length").props.accessibilityLabel).toBe(done("At least 8 characters"));
+    expect(getByTestId("password-rule-capital").props.accessibilityLabel).toBe(done("A capital letter"));
+    expect(getByTestId("password-rule-lowercase").props.accessibilityLabel).toBe(done("A lowercase letter"));
+    expect(getByTestId("password-rule-number").props.accessibilityLabel).toBe(done("A number"));
+    expect(getByTestId("password-rule-special").props.accessibilityLabel).toBe(done("A special character (e.g. !@#$%)"));
   });
 
   it("doesn't count a 7-character password as long enough", async () => {
-    const { getByTestId } = await render(<PasswordChecklist password="Abcdef1" />);
+    const { getByTestId } = await render(<PasswordChecklist password="Abcde1!" />);
 
     expect(getByTestId("password-rule-length").props.accessibilityLabel).toBe(notYet("At least 8 characters"));
   });

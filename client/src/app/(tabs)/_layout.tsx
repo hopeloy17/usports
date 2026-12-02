@@ -13,7 +13,7 @@ export default function TabsLayout() {
   if (!isSignedIn) return <Redirect href="/sign-in" />;
 
   return (
-    <NativeTabs minimizeBehavior="onScrollDown" tintColor="black">
+    <NativeTabs minimizeBehavior="onScrollDown" tintColor={colors.calvinMaroon}>
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Label>Find Games</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
