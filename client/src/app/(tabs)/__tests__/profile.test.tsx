@@ -114,10 +114,16 @@ describe("ProfileScreen", () => {
         };
       },
     );
-    // Provide default sports catalog and empty user_sports rows for signed-in profile tests
+    // Provide all 8 sports from the server catalog and empty user_sports rows
     (sportsApi.fetchSportsCatalogApi as jest.Mock).mockResolvedValue([
-      { id: 1, name: "Basketball", category: "Court", typical_team_size: 10 },
-      { id: 2, name: "Soccer", category: "Field", typical_team_size: 22 },
+      { id: 1, name: "Basketball", category: "team", typical_team_size: 5 },
+      { id: 9, name: "Football", category: "team", typical_team_size: 7 },
+      { id: 10, name: "Frisbee", category: "team", typical_team_size: 7 },
+      { id: 11, name: "Rock Climbing", category: "individual", typical_team_size: 1 },
+      { id: 2, name: "Soccer", category: "team", typical_team_size: 11 },
+      { id: 12, name: "Spikeball", category: "team", typical_team_size: 2 },
+      { id: 3, name: "Tennis", category: "racquet", typical_team_size: 1 },
+      { id: 4, name: "Volleyball", category: "team", typical_team_size: 6 },
     ]);
     (sportsApi.fetchMyProfileSportsApi as jest.Mock).mockResolvedValue([]);
     (sportsApi.saveMyProfileSportApi as jest.Mock).mockImplementation(
@@ -233,21 +239,33 @@ describe("ProfileScreen", () => {
     // replace (not push) so the back button can't return to the signed-out profile
     expect(router.replace).toHaveBeenCalledWith("/sign-in");
   });
-  // Verifies a signed-in student can open "+ Add Sport", pick a sport and skill tier, and see it in My Sports
-  it("adds a sport and skill level to the student's profile", async () => {
+  // Verifies a signed-in student can open "+ Add Sport", open the sport dropdown, pick a sport and skill tier, and see it in My Sports
+  it("adds a sport and skill level from the dropdown menu to the student's profile", async () => {
     saveSession({
       userId: "11111111-1111-1111-1111-111111111111",
       accessToken: "token-abc",
     });
 
-    const { findByTestId, getByTestId } = await renderWithProviders(
+    const { findByTestId, getByTestId, queryByTestId } = await renderWithProviders(
       <ProfileScreen />,
     );
 
-    // Open "+ Add Sport", then select Soccer + Advanced
+    // Open "+ Add Sport": dropdown is collapsed by default instead of showing all sports at once
     const openAddButton = await findByTestId("open-add-sport-button");
     await act(async () => fireEvent.press(openAddButton));
+    expect(queryByTestId("sport-dropdown-menu")).toBeNull();
+
+    // Open the dropdown and verify all server sports are listed, then select Soccer
+    await act(async () => fireEvent.press(getByTestId("sport-dropdown-trigger")));
+    expect(getByTestId("sport-dropdown-menu")).toBeTruthy();
+    expect(getByTestId("catalog-sport-9")).toHaveTextContent("Football");
+    expect(getByTestId("catalog-sport-10")).toHaveTextContent("Frisbee");
+    expect(getByTestId("catalog-sport-11")).toHaveTextContent("Rock Climbing");
+    expect(getByTestId("catalog-sport-12")).toHaveTextContent("Spikeball");
+
     await act(async () => fireEvent.press(getByTestId("catalog-sport-2")));
+    expect(queryByTestId("sport-dropdown-menu")).toBeNull();
+
     await act(async () =>
       fireEvent.press(getByTestId("sport-skill-option-Advanced")),
     );
