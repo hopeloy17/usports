@@ -346,6 +346,30 @@ describe("ProfileScreen", () => {
     expect(queryByTestId("user-sport-row-1")).toBeNull();
   });
 
+  // A saved sport can have no skill level (null in the database). It must still show, without a
+  // level, instead of crashing the whole app (found while preparing the usability test)
+  it("shows a saved sport that has no skill level instead of crashing", async () => {
+    saveSession({
+      userId: "11111111-1111-1111-1111-111111111111",
+      accessToken: "token-abc",
+    });
+    (sportsApi.fetchMyProfileSportsApi as jest.Mock).mockResolvedValue([
+      {
+        sportId: 1,
+        sportName: "Basketball",
+        category: "Court",
+        skillLevel: null,
+        isLookingForPlayers: false,
+      },
+    ]);
+
+    const { findByTestId } = await renderWithProviders(<ProfileScreen />);
+
+    // The row renders with the sport's name (and simply no level next to it)
+    const row = await findByTestId("user-sport-row-1");
+    expect(row).toHaveTextContent("Basketball", { exact: false });
+  });
+
   // Verifies a signed-in student can edit an existing sport's skill level (e.g. Beginner -> Advanced)
   it("edits an existing sport's skill level on the student's profile", async () => {
     saveSession({

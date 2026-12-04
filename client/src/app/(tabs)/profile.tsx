@@ -15,7 +15,9 @@ import { isUpcomingActiveEvent } from "../../utils/filterEvents";
 import { pickProfilePhoto } from "../../utils/pickProfilePhoto";
 
 // Capitalizes a database lowercase skill tier ("intermediate") for display ("Intermediate")
-function formatSkillLabel(skillLevel: string): string {
+// A saved sport can have no level (null in the database): show nothing rather than crash
+function formatSkillLabel(skillLevel: string | null | undefined): string {
+  if (!skillLevel) return "";
   return skillLevel.charAt(0).toUpperCase() + skillLevel.slice(1);
 }
 
@@ -134,12 +136,15 @@ export default function ProfileScreen() {
   // Populates the sport editor below with an already-saved sport so the student can update its skill tier
   const handleSelectSavedSportForEdit = (item: {
     sportId: number;
-    skillLevel: string;
+    skillLevel: string | null;
     isLookingForPlayers: boolean;
   }) => {
     setSportError(null);
     setSelectedSportId(item.sportId);
-    setSelectedSportSkill(formatSkillLabel(item.skillLevel) as SkillLevel);
+    // A sport saved without a level starts the picker at Beginner, so the student can choose one
+    setSelectedSportSkill(
+      item.skillLevel ? (formatSkillLabel(item.skillLevel) as SkillLevel) : "Beginner",
+    );
     setLookingForPlayers(item.isLookingForPlayers);
     setIsSportDropdownOpen(false);
     setIsSportPickerOpen(true);
