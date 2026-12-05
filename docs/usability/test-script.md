@@ -30,15 +30,21 @@ Before we begin, do you have any questions for me?
 
 **Task 1: Get started.** Create an account using your Calvin email.
 
-**Task 2: Make yourself known.** Set up your profile so other players know what you play and how experienced you are.
+**Task 2: Make yourself known.** Set up your profile so other players can recognize you and know what you play and how experienced you are.
 
 **Task 3: Find a game.** Find a basketball game happening tomorrow.
 
 **Task 4: Check the roster.** Figure out whether that game still needs players.
 
-**Task 5: Try it out.** Join a game, then change your mind and leave it.
+**Task 5: See everything again.** Go back to seeing every game, not just basketball tomorrow.
 
-**Task 6: Be the organizer.** You want to get a group together. Host a game that needs at least 6 players.
+**Task 6: Try it out.** Join a game, then change your mind and leave it.
+
+**Task 7: Be the organizer.** You want to get a group together. Host a game that needs at least 6 players.
+
+**Task 8: Double-check.** Make sure the game you just hosted shows up where other players would look for games.
+
+**Task 9: Locked out.** Imagine you're on a new phone and can't remember your password. Get back into your account.
 
 ### Final observations
 
@@ -58,4 +64,15 @@ Thank you so much for your time and honesty. You've helped us find problems we c
 - Note where they hesitate, backtrack, or misread labels, and time each task.
 - Mark each task as completed, completed with difficulty, or not completed.
 - Give the host task a concrete detail if asked (e.g., basketball, tomorrow evening, any location they choose).
-- Pilot the script with one person before Thanksgiving break and revise any wording that leads them.
+- Pilot any new or changed tasks with one person before the real sessions, and revise any wording that leads them.
+
+### Before each session
+
+- Make sure at least one basketball game with open spots is scheduled for tomorrow. Games that have already started are hidden from the app, so test games go stale quickly.
+- Check that the participant can open their Calvin email on this phone. Task 1 sends a 6-digit code there.
+
+### Watch for
+
+- **Task 1:** The code email can take a minute or two, and it may land in Junk. The app already says this, so don't add hints of your own. Note whether they read the password checklist, and whether they notice the optional profile photo.
+- **Task 2:** Note whether they add a photo without being told to.
+- **Task 9:** Sign the participant out yourself before reading this task, so they start on the sign-in screen. Note whether they find the way to reset their password, and whether the new password rules slow them down.
